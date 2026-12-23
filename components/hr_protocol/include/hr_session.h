@@ -15,6 +15,8 @@
 
 #include "hr_protocol.h"
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -369,15 +371,29 @@ bool hr_session_send_safe(hr_session_t *s, const char *verb);
  * Send a command with a pre-formatted argument string (comma-separated fields,
  * no verb, no CR), allowed only if the verb classifies as HR_CMD_SAFE or
  * HR_CMD_CONFIG. `args` may be NULL/empty for verb-only. Refuses (sends
- * nothing, returns false) for UNKNOWN/hardware verbs. The frame sent is
- * "VERB,args\r" (or "VERB\r" when args is empty).
+ * nothing, returns false) for UNKNOWN/hardware verbs, and for the recipe
+ * verbs, which go through hr_session_send_recipe(). Fields go out
+ * space-separated; a field written in double quotes is kept whole, commas
+ * included. The frame sent is "VERB f1 f2 ...\r" (or "VERB\r").
  */
+bool hr_session_send_config(hr_session_t *s, const char *verb,
+                            const char *args);
+
 /* Send an already-formed frame verbatim. For payloads the field
  * builder would corrupt - see hr_recipe_build(). */
 bool hr_session_send_raw(hr_session_t *s, const char *frame);
 
-bool hr_session_send_config(hr_session_t *s, const char *verb,
-                            const char *args);
+/*
+ * Send SENDCANDY or SENDCUSTOM from a raw command path. `args` is the recipe
+ * payload, quoted or not: "4,70,...,NAME,0,". It is parsed with
+ * hr_recipe_parse() and rebuilt by hr_recipe_build() with `counter`, so the
+ * frame is identical to one sent from the recipe editor. Refuses (sends
+ * nothing) on a bad payload, a zero counter, or the start flag set. `why`,
+ * if not NULL, receives a short reason.
+ */
+bool hr_session_send_recipe(hr_session_t *s, const char *verb,
+                            const char *args, uint32_t counter,
+                            const char **why);
 
 #ifdef __cplusplus
 }

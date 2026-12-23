@@ -1043,9 +1043,14 @@ static esp_err_t h_probe(httpd_req_t *req)
 }
 #endif /* HR_ENABLE_PROBE */
 
+static uint32_t ctrl_next_seq(void);
+static esp_err_t refuse_no_counter(httpd_req_t *req);
+
 static esp_err_t h_cmd(httpd_req_t *req)
 {
-    char buf[96];
+    /* Room for a recipe payload: quotes and commas arrive URL-encoded at
+     * three bytes each. */
+    char buf[512];
     int total = req->content_len < (int)sizeof(buf) - 1 ? req->content_len
                                                         : (int)sizeof(buf) - 1;
     int got = 0;
@@ -1072,7 +1077,7 @@ static esp_err_t h_cmd(httpd_req_t *req)
      * useless without one - GETP/GETR almost certainly take a page or row
      * number - so pass them through.
      */
-    char args[64] = {0};
+    char args[256] = {0};
     httpd_query_key_value(buf, "args", args, sizeof(args));
     hr_url_decode(args);
 
@@ -1108,6 +1113,33 @@ static esp_err_t h_cmd(httpd_req_t *req)
         httpd_resp_set_status(req, "403 Forbidden");
         return httpd_resp_sendstr(
             req, "{\"ok\":false,\"reason\":\"control is disabled in settings\"}");
+    }
+
+    /*
+     * Recipe verbs are not sent through the field builder (see
+     * is_recipe_verb in hr_session.c). They are read back into a recipe and
+     * rebuilt by the recipe editor's own builder, so the quoted payload
+     * survives intact.
+     */
+    if (hr_recipe_family_of_verb(verb) != 0) {
+        uint32_t seq = ctrl_next_seq();
+        if (seq == 0) {
+            return refuse_no_counter(req);
+        }
+        const char *why = NULL;
+        LOCK();
+        bool rok = hr_session_send_recipe(s_session, verb, args, seq, &why);
+        UNLOCK();
+        ESP_LOGW(TAG, "web command %s %s -> %s (%s)", verb, args,
+                 rok ? "sent" : "refused", why);
+        if (!rok) {
+            char out[160];
+            int n = snprintf(out, sizeof(out),
+                             "{\"ok\":false,\"reason\":\"%s\"}", why);
+            httpd_resp_set_status(req, "400 Bad Request");
+            return send_json(req, out, n);
+        }
+        return send_json(req, "{\"ok\":true}", 11);
     }
 
     /* send_config carries the args and re-checks the class itself, so the
@@ -1645,6 +1677,11 @@ static uint32_t ctrl_next_seq(void)
         return 0;
     }
     return seq;
+}
+
+uint32_t hr_http_next_seq(void)
+{
+    return ctrl_next_seq();
 }
 
 static esp_err_t refuse_no_counter(httpd_req_t *req)

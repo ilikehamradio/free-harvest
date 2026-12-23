@@ -1,5 +1,6 @@
 #include "hr_mqtt.h"
 #include "hr_http.h"
+#include "hr_recipe.h"
 
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -10,6 +11,7 @@
 #include "mqtt_client.h"
 #include "nvs.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static const char *TAG = "hr_mqtt";
@@ -294,7 +296,16 @@ static void handle_cmd(const char *topic, int topic_len, const char *data,
             ESP_LOGW(TAG, "MQTT SETBNAME refused: control is disabled");
             return;
         }
-        bool ok = hr_session_send_config(s_session, "SETBNAME", buf);
+        /* The payload is ONE name. send_config splits its args on commas, so
+         * a name with a comma goes in quotes, which it keeps whole. A name
+         * that already has a quote is passed as is and refused there. */
+        char field[sizeof(buf) + 2];
+        const char *arg = buf;
+        if (strchr(buf, ',') != NULL && strchr(buf, '"') == NULL) {
+            snprintf(field, sizeof(field), "\"%s\"", buf);
+            arg = field;
+        }
+        bool ok = hr_session_send_config(s_session, "SETBNAME", arg);
         ESP_LOGI(TAG, "MQTT SETBNAME '%s' -> %s", buf, ok ? "sent" : "refused");
         return;
     }
@@ -316,6 +327,21 @@ static void handle_cmd(const char *topic, int topic_len, const char *data,
      */
     if (hr_cmd_classify(verb) != HR_CMD_SAFE && !hr_http_control_enabled()) {
         ESP_LOGW(TAG, "MQTT cmd '%s' refused: control is disabled", verb);
+        return;
+    }
+    /*
+     * Recipe verbs: everything after the first comma is the recipe payload,
+     * "4,70,...,NAME,0,". It is rebuilt by the recipe editor's builder
+     * rather than split into fields, which would load a different recipe.
+     * CONFIG verbs, so the control switch above already applies.
+     */
+    if (hr_recipe_family_of_verb(verb) != 0) {
+        uint32_t seq = hr_http_next_seq();
+        const char *why = "could not persist the command counter";
+        bool ok = seq != 0 &&
+                  hr_session_send_recipe(s_session, verb, args, seq, &why);
+        ESP_LOGW(TAG, "MQTT recipe '%s' '%s' -> %s (%s)", verb,
+                 args ? args : "", ok ? "sent" : "refused", why);
         return;
     }
     bool ok = hr_session_send_config(s_session, verb, args);
