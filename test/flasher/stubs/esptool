@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Fake esptool. Never touches hardware: the "port" is a plain file.
+#   STUB_ESPTOOL_VER  4 or 5 (default 5)       STUB_CHIP  s3 s2 esp32 c3 fail
+#   STUB_FLASH        e.g. 16MB                 STUB_PSRAM e.g. 8 (empty: none)
+#   STUB_FAIL_COUNT   fail detection this many times first
+set -u
+ver="${STUB_ESPTOOL_VER:-5}"
+echo "esptool $*" >>"$STUB_LOG"
+mode="" port=""
+prev=""
+for a in "$@"; do
+    case "$a" in
+        version) mode="version" ;;
+        flash-id|flash_id) mode="id" ;;
+        write-flash|write_flash) mode="write" ;;
+        erase-flash|erase_flash) mode="erase" ;;
+    esac
+    [[ "$prev" == "-p" || "$prev" == "--port" ]] && port="$a"
+    prev="$a"
+done
+case "$mode" in
+    version)
+        if [[ "$ver" == 4 ]]; then echo "esptool.py v4.7.0"; echo "4.7.0"; else echo "esptool v5.1.0"; echo "5.1.0"; fi
+        ;;
+    id)
+        cnt_file="$STUB_STATE/fails"
+        n=$(cat "$cnt_file" 2>/dev/null || echo 0)
+        if [[ "${STUB_CHIP:-s3}" == fail || "$n" -lt "${STUB_FAIL_COUNT:-0}" ]]; then
+            echo $((n + 1)) >"$cnt_file"
+            echo "A fatal error occurred: Failed to connect to Espressif device: No serial data received."
+            exit 2
+        fi
+        case "${STUB_CHIP:-s3}" in
+            s3) name="ESP32-S3"; desc="ESP32-S3 (QFN56) (revision v0.2)"; feat="WiFi, BLE, Dual Core, 240MHz" ;;
+            s2) name="ESP32-S2"; desc="ESP32-S2FH4 (revision v1.0)"; feat="WiFi, Single Core, 240MHz" ;;
+            esp32) name="ESP32"; desc="ESP32-D0WD-V3 (revision v3.1)"; feat="WiFi, BT, Dual Core, 240MHz" ;;
+            c3) name="ESP32-C3"; desc="ESP32-C3 (QFN32) (revision v0.4)"; feat="WiFi, BLE" ;;
+        esac
+        [[ -n "${STUB_PSRAM:-}" ]] && feat="$feat, Embedded PSRAM ${STUB_PSRAM}MB (AP_3v3)"
+        if [[ "$ver" == 4 ]]; then
+            printf 'esptool.py v4.7.0\r\nSerial port %s\r\nConnecting....\r\nDetecting chip type... %s\r\nChip is %s\r\nFeatures: %s\r\nCrystal is 40MHz\r\nMAC: 00:00:5e:00:53:01\r\nUploading stub...\r\nManufacturer: c8\r\nDevice: 4018\r\nDetected flash size: %s\r\nHard resetting via RTS pin...\r\n' \
+                "$port" "$name" "$desc" "$feat" "${STUB_FLASH:-16MB}"
+        else
+            printf 'esptool v5.1.0\nConnected to %s on %s:\nChip type:          %s\nFeatures:           %s\nCrystal frequency:  40MHz\nMAC:                00:00:5e:00:53:01\n\nStub flasher running.\n\nFlash Memory Information:\n=========================\nManufacturer: c8\nDevice: 4018\nDetected flash size: %s\nFlash type set in eFuse: quad (4 data lines)\n\nHard resetting via RTS pin...\n' \
+                "$name" "$port" "$desc" "$feat" "${STUB_FLASH:-16MB}"
+        fi
+        ;;
+    write)
+        for a in "$@"; do
+            [[ -f "$a" && "$a" != "$port" ]] || continue
+            if [[ "$(basename "$a")" == nvs.bin ]]; then
+                echo "nvs-mode $(stat -c %a "$a" 2>/dev/null || stat -f %Lp "$a")" >>"$STUB_LOG"
+                echo "nvs-dir-mode $(stat -c %a "$(dirname "$a")" 2>/dev/null || stat -f %Lp "$(dirname "$a")")" >>"$STUB_LOG"
+                grep -q "TestNet" "$a" && echo "nvs-has-ssid" >>"$STUB_LOG"
+                echo "nvs-path $a" >>"$STUB_LOG"
+            fi
+        done
+        # The board reboots into the new firmware and logs to its console.
+        if [[ -n "${STUB_SERIAL_LINE:-}" && -f "$port" ]]; then
+            printf 'I (812) hr_wifi: connecting to "TestNet"\n%s\n' "$STUB_SERIAL_LINE" >>"$port"
+        fi
+        echo "Hash of data verified."
+        ;;
+    erase)
+        echo "Chip erase completed successfully"
+        ;;
+esac
+exit 0

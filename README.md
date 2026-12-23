@@ -191,6 +191,56 @@ shut the drain valve by hand.
 
 ## Install the firmware
 
+### The flasher script (Linux; macOS should work)
+
+From a clone of this repository, with the board's **UART** port plugged in:
+
+```bash
+bash tools/flash.sh
+```
+
+It walks you through the whole first flash:
+
+1. **Finds the board.** It lists the serial ports and picks the UART bridge
+   (CP210x, CH340/CH343, FTDI) over the chip's own USB port. It then reads the
+   chip and flash size with `esptool flash-id`. A classic ESP32 is refused,
+   because it can't talk to the dryer. If the board doesn't answer, hold
+   **BOOT**, tap **RESET**, release BOOT, and retry, or pick the board from a
+   list.
+2. **Matches the partition table** to the flash size: 4 MB →
+   `partitions-4mb.csv`, 8 MB → `partitions.csv`, 16 MB →
+   `partitions-16mb.csv`.
+3. **Gets the firmware.** It can build it from this checkout, with your ESP-IDF
+   if `idf.py` is on your PATH, or else in the `espressif/idf:v6.0.1` Docker
+   image. That build has its own directory (`build-flasher/`) and its own
+   sdkconfig, so your `sdkconfig` and `build/` are left alone. Or it can
+   download the latest release. A release's SHA-256 checksums are checked,
+   and so is its partition table against your flash size.
+4. **Pre-loads your Wi-Fi (optional).** Type the network name and password
+   (the password is hidden), and the adapter joins on first boot with no
+   hotspot step. The script writes them into an NVS image: namespace `hrwifi`,
+   keys `ssid` and `pw`, as `main/hr_wifi.c` reads them. That image is flashed
+   at the `nvs` offset. The password is never shown, logged or saved: the
+   image sits in a private temp folder (mode 600) only until the flash is
+   done. Writing it replaces anything already saved on the adapter, so skip
+   this step to keep an existing setup. If you skip it, you set up Wi-Fi from
+   the `HR-Adapter-Setup` hotspot as below.
+5. **Flashes** with the same offsets as the `write-flash` command below. It
+   asks first and shows the chip, port and flash size. A full chip erase is
+   offered, off by default.
+6. **Finds the address.** With pre-loaded Wi-Fi, it watches the board's
+   console for the IP address it gets. Then it tells you to move the board's
+   **USB** port to the dryer.
+
+`bash tools/flash.sh --dry-run` shows every build, download, erase and flash
+command without running it. `--port` picks the serial port and `--repo` the
+GitHub repository for releases; `--help` lists them all.
+
+You need `esptool` (`pipx install esptool`) and either ESP-IDF or Docker. A
+release download also needs `curl` and `jq`. The script refuses the ESP32-S2
+for now: today's firmware needs about 58 KB more RAM than the S2 has, and its
+build fails at the link step.
+
 ### Option A — pre-built binary (easiest)
 
 1. Download `hr_wifi_adapter.bin` from the [latest release](../../releases).
@@ -536,6 +586,7 @@ your PC:
 
 ```bash
 bash test/run_tests.sh
+bash test/flasher/run_tests.sh   # the flasher script, with fake esptool/idf.py/docker
 ```
 
 **About 10,500 checks across 18 suites.** Covers frame parsing, stream reassembly,
@@ -563,6 +614,7 @@ main/                       ESP-IDF layer
   www/index.html              the web app (single file, embedded in firmware)
 test/                       host unit tests
 tools/
+  flash.sh                    first flash: detect the board, Wi-Fi, build, flash
   mock_dryer.py               simulate a dryer over serial (no hardware)
   probe_adapter.py            make a PC play the dryer: proves the USB CDC
                               path end to end with no dryer attached

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Fake docker.  STUB_DOCKER=down  STUB_DOCKER_IMAGE=present
+set -u
+echo "docker $*" >>"$STUB_LOG"
+case "${1:-}" in
+    info) [[ "${STUB_DOCKER:-up}" == down ]] && exit 1; exit 0 ;;
+    image) [[ "${STUB_DOCKER_IMAGE:-absent}" == present ]] && exit 0; exit 1 ;;
+    pull|rmi) exit 0 ;;
+    run)
+        shift
+        # Skip options up to the image, then run what follows with the stubs.
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                --rm|-i) shift ;;
+                -u|-e|-v|-w|--device) shift 2 ;;
+                *) break ;;
+            esac
+        done
+        shift   # image
+        case "${1:-}" in
+            idf.py) shift; exec "$STUB_DIR/idf.py" "$@" ;;
+            python) shift; exec "$STUB_DIR/python3" "$@" ;;
+            esptool.py) shift; exec "$STUB_DIR/esptool" "$@" ;;
+        esac
+        exit 0
+        ;;
+esac
+exit 0

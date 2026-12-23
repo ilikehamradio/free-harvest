@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Fake python3: answers for esp_idf_nvs_partition_gen, passes the rest through.
+#   STUB_NVS=missing        the module is "not installed"
+#   STUB_EXPECT_CSV         the CSV the script should pipe in
+#   STUB_REAL_NVS_PY        a real Python with the module, to make a real image
+set -u
+if [[ "${1:-}" == -c && "${2:-}" == *esp_idf_nvs_partition_gen* ]]; then
+    [[ "${STUB_NVS:-ok}" == missing ]] && exit 1
+    exit 0
+fi
+if [[ "${1:-}" == -m && "${2:-}" == esp_idf_nvs_partition_gen ]]; then
+    in="$4" out="$5" size="$6"
+    csv=$(cat "$in")
+    if [[ "$csv" == "${STUB_EXPECT_CSV:-}" ]]; then
+        echo "nvsgen csv=match size=$size" >>"$STUB_LOG"
+    else
+        echo "nvsgen csv=MISMATCH" >>"$STUB_LOG"
+    fi
+    if [[ -n "${STUB_REAL_NVS_PY:-}" ]]; then
+        printf '%s\n' "$csv" | "$STUB_REAL_NVS_PY" -I -m esp_idf_nvs_partition_gen generate /dev/stdin "$out" "$size" >/dev/null || exit 1
+    else
+        # Stand-in image: holds the values, as a real one does.
+        printf '%s' "$csv" >"$out"
+    fi
+    exit 0
+fi
+[[ "${1:-}" == -c && "${2:-}" == *"import esptool"* ]] && exit 1
+exec "$REAL_PYTHON3" "$@"

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Fake curl: serves releases from $STUB_RELEASES, never the network.
+#   $STUB_RELEASES/<owner>_<name>.json     a releases/latest reply
+#   $STUB_RELEASES/files/<asset>           the asset bodies
+set -u
+echo "curl $*" >>"$STUB_LOG"
+out="" url="" prev=""
+for a in "$@"; do
+    [[ "$prev" == -o ]] && out="$a"
+    [[ "$a" == http* ]] && url="$a"
+    prev="$a"
+done
+case "$url" in
+    https://api.github.com/repos/*/releases/latest)
+        slug="${url#https://api.github.com/repos/}"; slug="${slug%/releases/latest}"
+        f="$STUB_RELEASES/${slug/\//_}.json"
+        [[ -f "$f" ]] || exit 22
+        cat "$f"
+        ;;
+    *)
+        f="$STUB_RELEASES/files/$(basename "$url")"
+        [[ -f "$f" ]] || exit 22
+        if [[ -n "$out" ]]; then cp "$f" "$out"; else cat "$f"; fi
+        ;;
+esac
