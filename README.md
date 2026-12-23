@@ -427,6 +427,9 @@ SENDCANDY,"<8 numbers>,<name>,0,"
 SENDCUSTOM,"<10 numbers>,<name>,0,"
 ```
 
+A batch name sent to `config/set` cannot contain a comma: it is refused, since
+the dryer keeps names in comma-separated records.
+
 <br clear="right">
 
 ---

@@ -2715,10 +2715,10 @@ $("#rawsend").addEventListener("click",()=>
 $("#bnamesave").addEventListener("click",async()=>{
   const v=$("#bname").value.trim();
   if(!v){ note($("#bnamestatus"),"Enter a name first","bad"); return; }
-  /* One name: in quotes if it has a comma, so the firmware keeps it whole
-     instead of splitting it into two fields. */
-  sendCmd("SETBNAME", v.includes(",") && !v.includes('"') ? '"'+v+'"' : v,
-          $("#bnamestatus"));
+  /* Refused in firmware too: SETBNAME has never been captured, and the dryer
+     keeps names in comma-separated records. */
+  if(v.includes(",")){ note($("#bnamestatus"),"Batch names can't contain a comma","bad"); return; }
+  sendCmd("SETBNAME", v, $("#bnamestatus"));
 });
 $("#dryerreboot").addEventListener("click",async()=>{
   if(!confirm(

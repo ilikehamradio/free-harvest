@@ -4,12 +4,14 @@
 
 **Raw commands keep quoted text whole, and can load recipes.** The MQTT `cmd`
 topic and `/api/cmd` split their arguments on every comma, quotes or not, so a
-quoted field such as `"Peas, carrots"` came apart and the frame was refused. A
+quoted field such as `"a, b"` came apart and the frame was refused. A
 field in double quotes is now sent as one field. `SENDCANDY` and `SENDCUSTOM`
 sent this way are read back and rebuilt by the recipe editor's own builder, so
 the dryer gets the same frame the editor sends. A recipe with the start flag
 set is refused there: start a batch from the recipe screen. Batch names with a
-comma now work from the web page and from Home Assistant.
+comma are refused, from the web page and from Home Assistant: the name command
+has never been captured from the genuine app, and the dryer keeps names in
+comma-separated records.
 
 ## v1.0.3
 

@@ -646,6 +646,16 @@ bool hr_session_send_config(hr_session_t *s, const char *verb, const char *args)
     if (verb != NULL && is_recipe_verb(verb)) {
         return false; /* see is_recipe_verb - must go through hr_recipe */
     }
+    /*
+     * A batch name with a comma is refused, quoted or not. SETBNAME has never
+     * been captured from the genuine app, and the dryer keeps names in
+     * comma-separated records (the recipe CSV, the batch-log header), where a
+     * comma could shift every column after it.
+     */
+    if (strcmp(verb, "SETBNAME") == 0 && args != NULL &&
+        strchr(args, ',') != NULL) {
+        return false;
+    }
     hr_builder_t b;
     hr_build_begin(&b, verb);
     if (args != NULL && args[0] != '\0') {
@@ -655,13 +665,11 @@ bool hr_session_send_config(hr_session_t *s, const char *verb, const char *args)
          * (preserving empties), which keeps the framing consistent.
          *
          * A field that opens with a quote runs to its closing quote, commas
-         * and all, and goes out whole. Splitting on every comma took
-         * SETBNAME "Peas, carrots" apart into two unbalanced fragments, and
-         * the builder then refused the frame for its stray quotes - so the
-         * batch-name box and the MQTT batch-name entity could never send a
-         * name with a comma in it. There is no escape for a quote inside a
-         * quoted field on this wire; one that is not followed by a comma or
-         * the end refuses the frame.
+         * and all, and goes out whole. Splitting on every comma took a quoted
+         * field such as "a, b" apart into two unbalanced fragments, which the
+         * builder then refused for their stray quotes. There is no escape
+         * for a quote inside a quoted field on this wire; one that is not
+         * followed by a comma or the end refuses the frame.
          */
         const char *p = args;
         for (;;) {
@@ -711,7 +719,7 @@ bool hr_session_send_config(hr_session_t *s, const char *verb, const char *args)
  * has neither (MQTT has no PIN or dialog at all).
  */
 bool hr_session_send_recipe(hr_session_t *s, const char *verb,
-                            const char *args, uint32_t counter,
+                            const char *args, uint32_t (*next_counter)(void),
                             const char **why)
 {
     const char *reason = NULL;
@@ -728,9 +736,16 @@ bool hr_session_send_recipe(hr_session_t *s, const char *verb,
             reason = hr_recipe_err_str(e);
         } else if (start) {
             reason = "start flag set; start a batch from the recipe screen";
-        } else if (counter == 0 ||
-                   hr_recipe_build(&r, false, counter, frame, sizeof(frame)) == 0) {
-            reason = "build failed";
+        } else {
+            /* Only now, with a frame that will be sent: taking a counter
+             * costs a flash write, and a refused payload should not. */
+            uint32_t counter = next_counter ? next_counter() : 0;
+            if (counter == 0) {
+                reason = "could not persist the command counter";
+            } else if (hr_recipe_build(&r, false, counter, frame,
+                                       sizeof(frame)) == 0) {
+                reason = "build failed";
+            }
         }
     }
     if (reason != NULL) {

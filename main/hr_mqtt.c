@@ -296,17 +296,13 @@ static void handle_cmd(const char *topic, int topic_len, const char *data,
             ESP_LOGW(TAG, "MQTT SETBNAME refused: control is disabled");
             return;
         }
-        /* The payload is ONE name. send_config splits its args on commas, so
-         * a name with a comma goes in quotes, which it keeps whole. A name
-         * that already has a quote is passed as is and refused there. */
-        char field[sizeof(buf) + 2];
-        const char *arg = buf;
-        if (strchr(buf, ',') != NULL && strchr(buf, '"') == NULL) {
-            snprintf(field, sizeof(field), "\"%s\"", buf);
-            arg = field;
-        }
-        bool ok = hr_session_send_config(s_session, "SETBNAME", arg);
-        ESP_LOGI(TAG, "MQTT SETBNAME '%s' -> %s", buf, ok ? "sent" : "refused");
+        /* A name with a comma is refused in send_config (SETBNAME has never
+         * been captured); say why, since HA shows nothing. */
+        bool ok = hr_session_send_config(s_session, "SETBNAME", buf);
+        ESP_LOGI(TAG, "MQTT SETBNAME '%s' -> %s", buf,
+                 ok ? "sent"
+                    : strchr(buf, ',') ? "refused: batch names cannot contain a comma"
+                                       : "refused");
         return;
     }
 
@@ -336,10 +332,10 @@ static void handle_cmd(const char *topic, int topic_len, const char *data,
      * CONFIG verbs, so the control switch above already applies.
      */
     if (hr_recipe_family_of_verb(verb) != 0) {
-        uint32_t seq = hr_http_next_seq();
-        const char *why = "could not persist the command counter";
-        bool ok = seq != 0 &&
-                  hr_session_send_recipe(s_session, verb, args, seq, &why);
+        /* The counter is taken inside, only for a payload that passed. */
+        const char *why = NULL;
+        bool ok = hr_session_send_recipe(s_session, verb, args,
+                                         hr_http_next_seq, &why);
         ESP_LOGW(TAG, "MQTT recipe '%s' '%s' -> %s (%s)", verb,
                  args ? args : "", ok ? "sent" : "refused", why);
         return;

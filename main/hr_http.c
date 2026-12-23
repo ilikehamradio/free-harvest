@@ -1044,7 +1044,6 @@ static esp_err_t h_probe(httpd_req_t *req)
 #endif /* HR_ENABLE_PROBE */
 
 static uint32_t ctrl_next_seq(void);
-static esp_err_t refuse_no_counter(httpd_req_t *req);
 
 static esp_err_t h_cmd(httpd_req_t *req)
 {
@@ -1122,14 +1121,15 @@ static esp_err_t h_cmd(httpd_req_t *req)
      * survives intact.
      */
     if (hr_recipe_family_of_verb(verb) != 0) {
-        uint32_t seq = ctrl_next_seq();
-        if (seq == 0) {
-            return refuse_no_counter(req);
-        }
+        /* The counter is taken inside, and only for a payload that passed. */
         const char *why = NULL;
         LOCK();
-        bool rok = hr_session_send_recipe(s_session, verb, args, seq, &why);
+        bool rok = hr_session_send_recipe(s_session, verb, args,
+                                          ctrl_next_seq, &why);
         UNLOCK();
+        if (!rok && strcmp(why, "ok") == 0) {
+            why = "the dryer link did not take the frame";
+        }
         ESP_LOGW(TAG, "web command %s %s -> %s (%s)", verb, args,
                  rok ? "sent" : "refused", why);
         if (!rok) {
@@ -1653,7 +1653,7 @@ static bool ctrl_set_enabled(bool on)
  * on every call (the old behaviour when nvs_open failed) made every CLICK
  * after the first a no-op while the API kept answering ok:true.
  */
-static uint32_t ctrl_next_seq(void)
+static uint32_t ctrl_next_seq_nvs(void)
 {
     nvs_handle_t nh;
     uint32_t seq = HR_SEQ_START;
@@ -1676,6 +1676,25 @@ static uint32_t ctrl_next_seq(void)
                  (unsigned long)seq, esp_err_to_name(err));
         return 0;
     }
+    return seq;
+}
+
+/*
+ * The read-increment-write above is not atomic, and the httpd task and the
+ * MQTT task both take counters. Two at once could read the same value and
+ * hand the dryer one counter twice, which it treats as a retry and ignores.
+ * The lock is created in hr_http_start(); before that, no counter.
+ */
+static SemaphoreHandle_t s_seq_lock;
+
+static uint32_t ctrl_next_seq(void)
+{
+    if (s_seq_lock == NULL) {
+        return 0;
+    }
+    xSemaphoreTake(s_seq_lock, portMAX_DELAY);
+    uint32_t seq = ctrl_next_seq_nvs();
+    xSemaphoreGive(s_seq_lock);
     return seq;
 }
 
@@ -3037,6 +3056,9 @@ void hr_http_start(hr_session_t *session, hr_history_t *history)
     s_history = history;
     if (s_lock == NULL) {
         s_lock = xSemaphoreCreateMutex(); /* fallback if app didn't supply one */
+    }
+    if (s_seq_lock == NULL) {
+        s_seq_lock = xSemaphoreCreateMutex();
     }
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();

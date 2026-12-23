@@ -386,13 +386,15 @@ bool hr_session_send_raw(hr_session_t *s, const char *frame);
 /*
  * Send SENDCANDY or SENDCUSTOM from a raw command path. `args` is the recipe
  * payload, quoted or not: "4,70,...,NAME,0,". It is parsed with
- * hr_recipe_parse() and rebuilt by hr_recipe_build() with `counter`, so the
- * frame is identical to one sent from the recipe editor. Refuses (sends
- * nothing) on a bad payload, a zero counter, or the start flag set. `why`,
- * if not NULL, receives a short reason.
+ * hr_recipe_parse() and rebuilt by hr_recipe_build() with a counter from
+ * `next_counter`, so the frame is identical to one sent from the recipe
+ * editor. `next_counter` is called only once the payload has passed every
+ * check (taking a counter costs a flash write). Refuses (sends nothing) on a
+ * bad payload, the start flag set, or a counter of 0. `why`, if not NULL,
+ * receives a short reason.
  */
 bool hr_session_send_recipe(hr_session_t *s, const char *verb,
-                            const char *args, uint32_t counter,
+                            const char *args, uint32_t (*next_counter)(void),
                             const char **why);
 
 #ifdef __cplusplus

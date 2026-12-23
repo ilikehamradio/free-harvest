@@ -949,8 +949,7 @@ static void test_quoted_fields_survive_the_generic_path(void)
     /*
      * send_config split args on every comma, quotes or not, so a quoted
      * field with a comma in it was taken apart into unbalanced fragments
-     * and then refused for its stray quotes. The batch-name box (web and the
-     * MQTT batch-name entity) could not send "Peas, carrots" at all.
+     * and then refused for its stray quotes.
      */
     TEST_CASE("quoted fields survive the generic path");
     tx_log_t log = {0};
@@ -958,8 +957,8 @@ static void test_quoted_fields_survive_the_generic_path(void)
     hr_session_init(&s, tx_capture, &log);
 
     /* comma and space inside quotes: one field */
-    CHECK(hr_session_send_config(&s, "SETBNAME", "\"Peas, carrots\""));
-    CHECK_STR(log.buf, "SETBNAME \"Peas, carrots\"\r");
+    CHECK(hr_session_send_config(&s, "SETPREF", "\"a, b\""));
+    CHECK_STR(log.buf, "SETPREF \"a, b\"\r");
 
     /* a space alone is quoted by the builder, as before */
     log_clear(&log);
@@ -981,9 +980,47 @@ static void test_quoted_fields_survive_the_generic_path(void)
     log_clear(&log);
     CHECK(!hr_session_send_config(&s, "SETBNAME", "\"My \\\"Best\\\" batch\""));
     CHECK(!hr_session_send_config(&s, "SETBNAME", "My \"Best\" batch"));
-    CHECK(!hr_session_send_config(&s, "SETBNAME", "\"Peas, carrots"));
+    CHECK(!hr_session_send_config(&s, "SETPREF", "\"a, b"));
     CHECK(!hr_session_send_config(&s, "SETBNAME", "\"Peas\" carrots"));
+    CHECK(!hr_session_send_config(&s, "SETPREF", "\"a\" \"b\""));
     CHECK_INT(log.frames, 0);
+}
+
+static void test_batch_names_with_commas_are_refused(void)
+{
+    /*
+     * SETBNAME has never been captured from the genuine app, and the dryer
+     * keeps names in comma-separated records (the recipe CSV, the batch-log
+     * header). A comma could shift every column after it, so a batch name
+     * with one is refused, quoted or not, from every path.
+     */
+    TEST_CASE("batch names with commas are refused");
+    tx_log_t log = {0};
+    hr_session_t s;
+    hr_session_init(&s, tx_capture, &log);
+
+    CHECK(!hr_session_send_config(&s, "SETBNAME", "Peas, carrots"));
+    CHECK(!hr_session_send_config(&s, "SETBNAME", "\"Peas, carrots\""));
+    CHECK(!hr_session_send_config(&s, "SETBNAME", "Peas,carrots"));
+    CHECK(!hr_session_send_config(&s, "SETBNAME", ","));
+    CHECK_INT(log.frames, 0);
+
+    CHECK(hr_session_send_config(&s, "SETBNAME", "Peas and carrots"));
+    CHECK_STR(log.buf, "SETBNAME \"Peas and carrots\"\r");
+}
+
+/*
+ * A stand-in for the adapter's persisted counter, counting how often it is
+ * taken: a refused payload must not cost a counter (an NVS write on the
+ * device).
+ */
+static uint32_t g_seq;
+static int g_seq_taken;
+
+static uint32_t fake_counter(void)
+{
+    g_seq_taken++;
+    return g_seq;
 }
 
 /* The MQTT command topic's split: verb, then everything after the first
@@ -991,6 +1028,7 @@ static void test_quoted_fields_survive_the_generic_path(void)
 static bool mqtt_recipe(hr_session_t *s, const char *payload, uint32_t seq,
                         const char **why)
 {
+    g_seq = seq;
     char buf[256];
     snprintf(buf, sizeof(buf), "%s", payload);
     char *comma = strchr(buf, ',');
@@ -999,17 +1037,18 @@ static bool mqtt_recipe(hr_session_t *s, const char *payload, uint32_t seq,
         *comma = '\0';
         args = comma + 1;
     }
-    return hr_session_send_recipe(s, buf, args, seq, why);
+    return hr_session_send_recipe(s, buf, args, fake_counter, why);
 }
 
 /* The web raw box's route: args arrive URL-encoded (main/hr_http.c h_cmd). */
 static bool web_recipe(hr_session_t *s, const char *verb, const char *encoded,
                        uint32_t seq, const char **why)
 {
+    g_seq = seq;
     char args[256];
     snprintf(args, sizeof(args), "%s", encoded);
     hr_url_decode(args);
-    return hr_session_send_recipe(s, verb, args, seq, why);
+    return hr_session_send_recipe(s, verb, args, fake_counter, why);
 }
 
 static void test_recipes_survive_both_raw_paths(void)
@@ -1060,8 +1099,10 @@ static void test_recipes_survive_both_raw_paths(void)
 
     /* Refused, nothing sent: start flag, empty name, quotes in the name
      * (escaped or not), a comma in the name, a zero counter, an unmapped
-     * recipe verb, an empty or missing payload. */
+     * recipe verb, an empty or missing payload. None of them takes a
+     * counter, except the zero-counter case, which is refused after. */
     log_clear(&log);
+    g_seq_taken = 0;
     CHECK(!mqtt_recipe(&s, "SENDCANDY,\"4,70,140,150,160,300,7200,300,"
                            "CANDY,1,\"", 5, &why));
     CHECK(strstr(why, "start") != NULL);
@@ -1074,12 +1115,47 @@ static void test_recipes_survive_both_raw_paths(void)
                       "My%20%22Best%22%2C0%2C", 5, &why));
     CHECK(!mqtt_recipe(&s, "SENDCANDY,\"4,70,140,150,160,300,7200,300,"
                            "Peas, carrots,0,\"", 5, &why));
-    CHECK(!mqtt_recipe(&s, "SENDCANDY,\"4,70,140,150,160,300,7200,300,"
-                           "CANDY,0,\"", 0, &why));
     CHECK(!mqtt_recipe(&s, "SENDBATCH,\"1,2,3\"", 5, &why));
+    CHECK(!mqtt_recipe(&s, "SENDSCIENCE,\"1,2,3\"", 5, &why));
     CHECK(!mqtt_recipe(&s, "SENDCANDY,\"\"", 5, &why));
     CHECK(!mqtt_recipe(&s, "SENDCANDY", 5, &why));
+    CHECK_INT(g_seq_taken, 0);
+    CHECK(!mqtt_recipe(&s, "SENDCANDY,\"4,70,140,150,160,300,7200,300,"
+                           "CANDY,0,\"", 0, &why));
+    CHECK_INT(g_seq_taken, 1);
     CHECK_INT(log.frames, 0);
+
+    /* A sent recipe takes exactly one counter. */
+    g_seq_taken = 0;
+    CHECK(mqtt_recipe(&s, "SENDCANDY,\"4,70,140,150,160,300,7200,300,"
+                          "CANDY,0,\"", 7, &why));
+    CHECK_INT(g_seq_taken, 1);
+}
+
+static void test_raw_recipe_numbers_are_normalised(void)
+{
+    /*
+     * The parser reads numbers with strtoll, so a leading plus, a leading
+     * space and leading zeros are accepted. They must reach the dryer as the
+     * builder writes them - plain decimal - never as typed.
+     */
+    TEST_CASE("raw recipe numbers are normalised");
+    tx_log_t log = {0};
+    hr_session_t s;
+    hr_session_init(&s, tx_capture, &log);
+    const char *why = NULL;
+
+    const char *const forms[] = {"+70", " 70", "070"};
+    for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+        char payload[128];
+        snprintf(payload, sizeof(payload),
+                 "SENDCANDY,\"4,%s,140,150,160,300,7200,300,CANDY,0,\"",
+                 forms[i]);
+        log_clear(&log);
+        CHECK(mqtt_recipe(&s, payload, 9, &why));
+        CHECK_STR(log.buf, "SENDCANDY \"4,70,140,150,160,300,7200,300,"
+                           "CANDY,0,\" 9\r");
+    }
 }
 
 int main(void)
@@ -1104,6 +1180,8 @@ int main(void)
     test_recipe_verbs_refused_on_generic_path();
     test_quoted_fields_survive_the_generic_path();
     test_recipes_survive_both_raw_paths();
+    test_batch_names_with_commas_are_refused();
+    test_raw_recipe_numbers_are_normalised();
     test_heartbeat_is_only_state();
     test_compat_644170_reasks_until_answered();
     test_compat_644170_tags_unique();
