@@ -173,7 +173,7 @@ shut the drain valve by hand.
 
 | Item | Notes |
 |---|---|
-| **ESP32-S3 board** | Must be **S3** (or S2) — needs native USB. An ESP32-S3 N16R8 DevKitC-1 works best: [https://amzn.to/4hGcVpa](https://amzn.to/4zDtFEi). ~$12. |
+| **ESP32-S3 board** | Must be an **ESP32-S3**: it needs native USB, and the current firmware does not fit an ESP32-S2 (its static RAM overflows the S2 at link time). An ESP32-S3 N16R8 DevKitC-1 works best: [https://amzn.to/4hGcVpa](https://amzn.to/4zDtFEi). ~$12. |
 | **USB-C to USB-A cable** | From the board's **USB** port to the freeze dryer's USB-A port. |
 | Freeze dryer | Harvest Right, firmware v6.x. Both `6.0.641041` (plaintext) and `6.0.644170` (encoded) are supported. |
 
