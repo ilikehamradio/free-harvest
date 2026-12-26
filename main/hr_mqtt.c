@@ -43,6 +43,15 @@ static QueueHandle_t s_pub_queue;
 static TaskHandle_t s_pub_task;
 /* Guards s_client / s_connected between the publisher and connect_now(). */
 static SemaphoreHandle_t s_client_lock;
+/*
+ * The app's shared lock, as held by the web UI around its sends. Held here only
+ * for the send itself: the USB task waits on it for every inbound frame, so
+ * nothing slow (a flash write, a publish) may happen under it. Never taken
+ * together with s_client_lock.
+ */
+static SemaphoreHandle_t s_session_lock;
+#define SESSION_LOCK() xSemaphoreTake(s_session_lock, portMAX_DELAY)
+#define SESSION_UNLOCK() xSemaphoreGive(s_session_lock)
 
 /*
  * Topic scheme (unique per device via MAC-derived id):
@@ -300,7 +309,9 @@ static void handle_cmd(const char *topic, int topic_len, const char *data,
             ESP_LOGW(TAG, "MQTT SETBNAME '%s' refused: %s", buf, refusal);
             return;
         }
+        SESSION_LOCK();
         bool ok = hr_session_send_config(s_session, "SETBNAME", buf);
+        SESSION_UNLOCK();
         ESP_LOGI(TAG, "MQTT SETBNAME '%s' -> %s", buf, ok ? "sent" : "refused");
         return;
     }
@@ -331,10 +342,20 @@ static void handle_cmd(const char *topic, int topic_len, const char *data,
      * CONFIG verbs, so the control switch above already applies.
      */
     if (hr_recipe_family_of_verb(verb) != 0) {
-        /* The counter is taken inside, only for a payload that passed. */
+        /* The counter is taken inside, only for a payload that passed, and
+         * before the lock because it is a flash write. */
         const char *why = NULL;
-        bool ok = hr_session_send_recipe(s_session, verb, args,
-                                         hr_http_next_seq, &why);
+        char frame[HR_RECIPE_FRAME_MAX];
+        bool ok = hr_session_build_recipe(verb, args, hr_http_next_seq, frame,
+                                          sizeof(frame), &why);
+        if (ok) {
+            SESSION_LOCK();
+            ok = hr_session_send_raw(s_session, frame);
+            SESSION_UNLOCK();
+            if (!ok) {
+                why = "the dryer link did not take the frame";
+            }
+        }
         ESP_LOGW(TAG, "MQTT recipe '%s' '%s' -> %s (%s)", verb,
                  args ? args : "", ok ? "sent" : "refused", why);
         return;
@@ -344,7 +365,9 @@ static void handle_cmd(const char *topic, int topic_len, const char *data,
         ESP_LOGW(TAG, "MQTT cmd '%s' args '%s' refused: %s", verb, args, refusal);
         return;
     }
+    SESSION_LOCK();
     bool ok = hr_session_send_config(s_session, verb, args);
+    SESSION_UNLOCK();
     ESP_LOGI(TAG, "MQTT cmd '%s' args '%s' -> %s", verb, args ? args : "",
              ok ? "sent" : "refused");
 }
@@ -482,9 +505,17 @@ static void connect_now(void)
              user[0] ? user : "<none>");
 }
 
+void hr_mqtt_use_lock(void *mutex)
+{
+    s_session_lock = (SemaphoreHandle_t)mutex;
+}
+
 void hr_mqtt_start(hr_session_t *session)
 {
     s_session = session;
+    if (s_session_lock == NULL) {
+        s_session_lock = xSemaphoreCreateMutex(); /* fallback, as hr_http.c */
+    }
     derive_id();
     if (s_client_lock == NULL) {
         s_client_lock = xSemaphoreCreateMutex();

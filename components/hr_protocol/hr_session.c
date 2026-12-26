@@ -622,7 +622,7 @@ bool hr_session_send_raw(hr_session_t *s, const char *frame)
  * validates the recipe, rejects names that collide with other verbs under the
  * dryer's substring matching, and emits the quoted form. /api/recipes/send and
  * /api/recipes/apply already use it, and raw command paths reach it through
- * hr_session_send_recipe().
+ * hr_session_build_recipe().
  */
 static bool is_recipe_verb(const char *verb)
 {
@@ -725,16 +725,19 @@ bool hr_session_send_config(hr_session_t *s, const char *verb, const char *args)
  * A payload with the start flag set is refused: starting a batch needs the
  * confirmation and Ready-screen checks of /api/recipes/send, and a raw path
  * has neither (MQTT has no PIN or dialog at all).
+ *
+ * This only builds. The counter costs a flash write, and the caller's session
+ * lock is one the USB task waits on for every inbound frame, so the lock
+ * belongs around hr_session_send_raw() alone.
  */
-bool hr_session_send_recipe(hr_session_t *s, const char *verb,
-                            const char *args, uint32_t (*next_counter)(void),
-                            const char **why)
+bool hr_session_build_recipe(const char *verb, const char *args,
+                             uint32_t (*next_counter)(void), char *frame,
+                             size_t cap, const char **why)
 {
     const char *reason = NULL;
     hr_family_t fam = hr_recipe_family_of_verb(verb);
     hr_recipe_t r;
     bool start = false;
-    char frame[320];
 
     if (fam == 0) {
         reason = "not a recipe verb this adapter can build";
@@ -750,8 +753,7 @@ bool hr_session_send_recipe(hr_session_t *s, const char *verb,
             uint32_t counter = next_counter ? next_counter() : 0;
             if (counter == 0) {
                 reason = "could not persist the command counter";
-            } else if (hr_recipe_build(&r, false, counter, frame,
-                                       sizeof(frame)) == 0) {
+            } else if (hr_recipe_build(&r, false, counter, frame, cap) == 0) {
                 reason = "build failed";
             }
         }
@@ -765,5 +767,5 @@ bool hr_session_send_recipe(hr_session_t *s, const char *verb,
     if (why != NULL) {
         *why = "ok";
     }
-    return hr_session_send_raw(s, frame);
+    return true;
 }

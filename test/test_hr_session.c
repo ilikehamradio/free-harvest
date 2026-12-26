@@ -1031,6 +1031,16 @@ static uint32_t fake_counter(void)
     return g_seq;
 }
 
+/* What both raw paths do: build, then send the frame as built. */
+static bool build_and_send(hr_session_t *s, const char *verb, const char *args,
+                           const char **why)
+{
+    char frame[HR_RECIPE_FRAME_MAX];
+    return hr_session_build_recipe(verb, args, fake_counter, frame,
+                                   sizeof(frame), why) &&
+           hr_session_send_raw(s, frame);
+}
+
 /* The MQTT command topic's split: verb, then everything after the first
  * comma as args (main/hr_mqtt.c handle_cmd). */
 static bool mqtt_recipe(hr_session_t *s, const char *payload, uint32_t seq,
@@ -1045,7 +1055,7 @@ static bool mqtt_recipe(hr_session_t *s, const char *payload, uint32_t seq,
         *comma = '\0';
         args = comma + 1;
     }
-    return hr_session_send_recipe(s, buf, args, fake_counter, why);
+    return build_and_send(s, buf, args, why);
 }
 
 /* The web raw box's route: args arrive URL-encoded (main/hr_http.c h_cmd). */
@@ -1056,7 +1066,7 @@ static bool web_recipe(hr_session_t *s, const char *verb, const char *encoded,
     char args[256];
     snprintf(args, sizeof(args), "%s", encoded);
     hr_url_decode(args);
-    return hr_session_send_recipe(s, verb, args, fake_counter, why);
+    return build_and_send(s, verb, args, why);
 }
 
 static void test_recipes_survive_both_raw_paths(void)
@@ -1138,6 +1148,21 @@ static void test_recipes_survive_both_raw_paths(void)
     CHECK(mqtt_recipe(&s, "SENDCANDY,\"4,70,140,150,160,300,7200,300,"
                           "CANDY,0,\"", 7, &why));
     CHECK_INT(g_seq_taken, 1);
+
+    /* Building alone sends nothing: the caller sends, under its lock. */
+    log_clear(&log);
+    char frame[HR_RECIPE_FRAME_MAX];
+    CHECK(hr_session_build_recipe("SENDCANDY",
+                                  "4,70,140,150,160,300,7200,300,CANDY,0,",
+                                  fake_counter, frame, sizeof(frame), &why));
+    CHECK_STR(frame, "SENDCANDY \"4,70,140,150,160,300,7200,300,CANDY,0,\" 7");
+    CHECK_INT(log.frames, 0);
+
+    /* A buffer too small for the frame is a refusal, not a cut-off recipe. */
+    CHECK(!hr_session_build_recipe("SENDCANDY",
+                                   "4,70,140,150,160,300,7200,300,CANDY,0,",
+                                   fake_counter, frame, 20, &why));
+    CHECK_STR(why, "build failed");
 }
 
 static void test_raw_recipe_numbers_are_normalised(void)

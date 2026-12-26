@@ -14,6 +14,10 @@ Batch names with a comma are refused, quoted or not, with a message saying so:
 the name command has never been captured from the genuine app, and the dryer
 keeps names in comma-separated records.
 
+**MQTT commands take the same lock as the web page.** Both now hold it only
+while a command is sent. The recipe counter's flash write happens before it, so
+it no longer holds up frames arriving from the dryer.
+
 ## v1.0.3
 
 **The adapter now introduces itself to the dryer.** Until this release it
