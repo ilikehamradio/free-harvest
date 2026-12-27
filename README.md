@@ -464,7 +464,17 @@ hrdryer/<id>/state        telemetry JSON   (retained)
 hrdryer/<id>/avail        online/offline   (retained, LWT)
 hrdryer/<id>/frame        raw frames
 hrdryer/<id>/cmd          → send a command
-hrdryer/<id>/config/set   → set batch name
+hrdryer/<id>/config/set   → set batch name (no commas)
+```
+
+A `cmd` payload is a bare verb (`REQSTAT`) or `VERB,args`. A field in double
+quotes is kept whole, commas included. Recipes load the same way, with the
+payload the recipe editor sends (this one only loads it; a start flag of `1`
+is refused, so start a batch from the recipe screen):
+
+```
+SENDCANDY,"<8 numbers>,<name>,0,"
+SENDCUSTOM,"<10 numbers>,<name>,0,"
 ```
 
 A `cmd` payload is a bare verb (`REQSTAT`) or `VERB,args`. A field in double

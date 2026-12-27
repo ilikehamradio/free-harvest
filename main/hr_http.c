@@ -1121,14 +1121,20 @@ static esp_err_t h_cmd(httpd_req_t *req)
      * survives intact.
      */
     if (hr_recipe_family_of_verb(verb) != 0) {
-        /* The counter is taken inside, and only for a payload that passed. */
+        /* The counter is taken inside, and only for a payload that passed.
+         * That is a flash write, so it happens before LOCK(): the USB task
+         * waits on the same lock for every inbound frame. */
         const char *why = NULL;
-        LOCK();
-        bool rok = hr_session_send_recipe(s_session, verb, args,
-                                          ctrl_next_seq, &why);
-        UNLOCK();
-        if (!rok && strcmp(why, "ok") == 0) {
-            why = "the dryer link did not take the frame";
+        char frame[HR_RECIPE_FRAME_MAX];
+        bool rok = hr_session_build_recipe(verb, args, ctrl_next_seq, frame,
+                                           sizeof(frame), &why);
+        if (rok) {
+            LOCK();
+            rok = hr_session_send_raw(s_session, frame);
+            UNLOCK();
+            if (!rok) {
+                why = "the dryer link did not take the frame";
+            }
         }
         ESP_LOGW(TAG, "web command %s %s -> %s (%s)", verb, args,
                  rok ? "sent" : "refused", why);
@@ -1140,6 +1146,16 @@ static esp_err_t h_cmd(httpd_req_t *req)
             return send_json(req, out, n);
         }
         return send_json(req, "{\"ok\":true}", 11);
+    }
+
+    const char *refusal = hr_session_config_refusal(verb, args);
+    if (refusal != NULL) {
+        ESP_LOGW(TAG, "web command %s refused: %s", verb, refusal);
+        char out[160];
+        int n = snprintf(out, sizeof(out), "{\"ok\":false,\"reason\":\"%s\"}",
+                         refusal);
+        httpd_resp_set_status(req, "400 Bad Request");
+        return send_json(req, out, n);
     }
 
     /* send_config carries the args and re-checks the class itself, so the

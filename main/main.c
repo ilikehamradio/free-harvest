@@ -458,6 +458,7 @@ void app_main(void)
 
     /* MQTT connects only if a broker is configured (via the web setup page);
      * otherwise it stays idle. Safe to call regardless of WiFi state. */
+    hr_mqtt_use_lock(s_hist_lock);
     hr_mqtt_start(&s_session);
 
     ESP_LOGI(TAG, "adapter running; waiting for dryer traffic");

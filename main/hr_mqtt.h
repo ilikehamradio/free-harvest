@@ -26,6 +26,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/*
+ * Provide the mutex the web UI holds while it sends to the dryer (the one given
+ * to hr_http_use_lock()), so MQTT commands serialise with it. MUST be called
+ * before hr_mqtt_start().
+ */
+void hr_mqtt_use_lock(void *mutex);
+
 /* Start MQTT if a broker is configured in NVS. Safe to call always. */
 void hr_mqtt_start(hr_session_t *session);
 

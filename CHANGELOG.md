@@ -17,10 +17,15 @@ quoted field such as `"a, b"` came apart and the frame was refused. A
 field in double quotes is now sent as one field. `SENDCANDY` and `SENDCUSTOM`
 sent this way are read back and rebuilt by the recipe editor's own builder, so
 the dryer gets the same frame the editor sends. A recipe with the start flag
-set is refused there: start a batch from the recipe screen. Batch names with a
-comma are refused, from the web page and from Home Assistant: the name command
-has never been captured from the genuine app, and the dryer keeps names in
-comma-separated records.
+set is refused there: start a batch from the recipe screen. The frames are
+byte-identical to the editor's, but this path is untested on a real dryer.
+Batch names with a comma are refused, quoted or not, with a message saying so:
+the name command has never been captured from the genuine app, and the dryer
+keeps names in comma-separated records.
+
+**MQTT commands take the same lock as the web page.** Both now hold it only
+while a command is sent. The recipe counter's flash write happens before it, so
+it no longer holds up frames arriving from the dryer.
 
 ## v1.0.3
 
