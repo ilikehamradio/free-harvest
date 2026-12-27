@@ -3,7 +3,21 @@
 #   STUB_NVS=missing        the module is "not installed"
 #   STUB_EXPECT_CSV         the CSV the script should pipe in
 #   STUB_REAL_NVS_PY        a real Python with the module, to make a real image
+#   STUB_VENV=missing       "python3 -m venv" fails
+# As VENV/bin/python it is the private copy install.sh makes: the modules are
+# there once "pip install" has run.
 set -u
+if [[ "${1:-}" == -m && "${2:-}" == venv ]]; then
+    [[ "${STUB_VENV:-ok}" == missing ]] && exit 1
+    mkdir -p "$3/bin" && ln -sf "$STUB_DIR/python3" "$3/bin/python"
+    exit 0
+fi
+if [[ "$0" == */venv/bin/python ]]; then
+    [[ "${1:-}" == -m && "${2:-}" == pip ]] && { echo "pip install ${*:3}" >>"$STUB_LOG"; : >"$0.installed"; exit 0; }
+    [[ "${1:-}" == -c && ! -e "$0.installed" ]] && exit 1
+    [[ "${1:-}" == -c && "${2:-}" == *"import esptool"* ]] && exit 0
+    [[ "${1:-}" == -m && "${2:-}" == esptool ]] && { shift 2; exec "$STUB_DIR/esptool" "$@"; }
+fi
 if [[ "${1:-}" == -c && "${2:-}" == *esp_idf_nvs_partition_gen* ]]; then
     [[ "${STUB_NVS:-ok}" == missing ]] && exit 1
     exit 0

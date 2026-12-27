@@ -2,14 +2,12 @@
 
 ## Unreleased
 
-**A flasher script for the first flash.** `bash tools/flash.sh` finds the board
-on its UART port and reads the chip and flash size. It refuses a classic ESP32
-and, for now, the ESP32-S2, whose RAM is too small for the current firmware.
-It picks the partition table for the flash size and builds (local ESP-IDF or
-the pinned Docker image) or downloads the release, checking checksums. It can
-pre-load Wi-Fi into the `hrwifi` NVS namespace, with the password never shown
-or kept, then flashes and prints the adapter's address. `--dry-run` shows the
-commands instead. Tests: `bash test/flasher/run_tests.sh`.
+**An installer for the first flash.** `bash install.sh` finds the board on its
+UART port, downloads the latest release and checks its checksums, sets up Wi-Fi
+and installs. It fetches its own tools into the project folder, so only Python 3
+is needed. It then shows the adapter's address and says to reserve it in the
+router. `--build` builds from source with ESP-IDF or Docker instead. Only the
+ESP32-S3 is accepted. Tests: `bash test/flasher/run_tests.sh`.
 
 **Raw commands keep quoted text whole, and can load recipes.** The MQTT `cmd`
 topic and `/api/cmd` split their arguments on every comma, quotes or not, so a

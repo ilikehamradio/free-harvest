@@ -62,5 +62,5 @@ tools/decode_h6r.py
 __pycache__/
 *.pyc
 
-# tools/flash.sh build and download output
+# install.sh build and download output
 /build-flasher/
