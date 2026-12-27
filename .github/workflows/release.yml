@@ -1,0 +1,34 @@
+# Push a version tag (v1.3.0) to test, build and publish a release.
+# The tag must match FREEHARVEST_VERSION in main/hr_http.h, and the notes come
+# from dist/<tag>/RELEASE_NOTES.md.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the version and notes
+        run: |
+          . ./install.sh
+          [[ "$GITHUB_REF_NAME" == "v$(fw_version)" ]] || die "tag $GITHUB_REF_NAME, but the code says v$(fw_version)."
+          [[ -f "dist/$GITHUB_REF_NAME/RELEASE_NOTES.md" ]] || die "dist/$GITHUB_REF_NAME/RELEASE_NOTES.md is missing."
+      - name: Test
+        run: |
+          bash test/run_tests.sh
+          bash test/flasher/run_tests.sh
+      - name: Get the ESP-IDF image
+        run: docker pull -q "$(. ./install.sh; echo "$IDF_IMAGE")"
+      - name: Build
+        run: bash tools/build-release.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/"$GITHUB_REF_NAME"/*.bin --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Free Harvest $GITHUB_REF_NAME" --notes-file "dist/$GITHUB_REF_NAME/RELEASE_NOTES.md"

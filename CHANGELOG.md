@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## v1.3.0
+
+**Newer dryers get the encoded handshake automatically.** It is chosen by build
+number (644170 and later) instead of matching `6.0.644170` exactly, so a dryer on
+`6.3.667160` connects without changing a setting.
+
+**The web page is sent gzipped**, at under a third of the size. It also has a tab
+icon and can be added to a home screen or desktop as an app.
+
+**Releases cover 4, 8 and 16 MB boards**, built and published by GitHub when a
+version tag is pushed.
 
 **An installer for the first flash.** `bash install.sh` finds the board on its
 UART port, downloads the latest release and checks its checksums, sets up Wi-Fi

@@ -217,24 +217,27 @@ Good to know:
   keep them, or to set up Wi-Fi from your phone instead.
 - Your Wi-Fi password is never shown or logged. It is held in a private temporary
   file only while the board is being written.
-- **4 MB boards:** releases need 8 MB. Use `bash install.sh --build`, which builds
-  the firmware from this folder. That needs ESP-IDF or Docker, and the Docker
-  image is a download of several GB.
-- `--erase` wipes the board first, and `--help` lists the other options.
+- It works on any ESP32-S3 board with 4 MB of flash or more, and picks the right
+  files for the size it finds.
+- `--erase` wipes the board first. `--build` builds the firmware from this folder
+  instead of downloading it, which needs ESP-IDF or Docker. `--help` lists the
+  rest.
 
 On Windows, use Option A.
 
 ### Option A — pre-built binary (easiest)
 
-1. Download `hr_wifi_adapter.bin` from the [latest release](../../releases).
+1. From the [latest release](../../releases), download `ota_data_initial.bin` and
+   the three files for your board's flash size: `-4mb`, `-8mb` or `-16mb`. The N
+   number on the board is the size, so an N16R8 is 16 MB.
 2. Connect the board's **UART** port to your computer.
 3. Flash with [esptool](https://github.com/espressif/esptool):
 
 ```bash
-python -m esptool --chip esp32s3 -p COM7 -b 460800 write-flash 0x0 bootloader.bin 0x8000 partition-table.bin 0xf000 ota_data_initial.bin 0x20000 hr_wifi_adapter.bin
+python -m esptool --chip esp32s3 -p COM7 -b 460800 write-flash 0x0 bootloader-16mb.bin 0x8000 partition-table-16mb.bin 0xf000 ota_data_initial.bin 0x20000 hr_wifi_adapter-16mb.bin
 ```
 
-Replace `COM7` with your port (`/dev/ttyUSB0` on Linux, `/dev/cu.usbserial-*` on macOS).
+Change `16mb` to your size, and replace `COM7` with your port (`/dev/ttyUSB0` on Linux, `/dev/cu.usbserial-*` on macOS).
 
 > **Don't omit `ota_data_initial.bin`.** It resets the OTA boot selector. If you
 > skip it, the bootloader keeps whatever slot it was last told to use and will
@@ -528,7 +531,7 @@ reverts itself.**
 > never rewrites the bootloader. That one cable trip is what buys you safe
 > wireless updates afterwards.
 
-1. Download the new `hr_wifi_adapter.bin`
+1. Download the new `hr_wifi_adapter` file for your board's flash size (`-4mb`, `-8mb` or `-16mb`)
 2. **Settings → Firmware update → choose file → Upload & install**
 3. If a control PIN is set, you are asked for it **before** the upload starts
 4. It writes to the spare slot, verifies, then reboots into the new version
@@ -582,12 +585,21 @@ visible in the browser and names the actual error.
 Requires [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/get-started/) **v5.0+** (developed on 6.0.1).
 
 ```bash
-git clone https://github.com/SloPOS/free-harvest.git
+git clone https://github.com/ilikehamradio/free-harvest.git
 cd free-harvest
 idf.py set-target esp32s3
 idf.py build
 idf.py -p COM7 flash monitor
 ```
+
+### Publish a release
+
+1. Set `FREEHARVEST_VERSION` in `main/hr_http.h`.
+2. Write `dist/v<version>/RELEASE_NOTES.md`.
+3. Commit, then push a matching tag: `git tag v1.3.0 && git push origin v1.3.0`.
+
+GitHub then runs the tests, builds all three flash sizes and publishes the
+release. `bash tools/build-release.sh` makes the same files locally.
 
 ### Run the tests (no hardware needed)
 
@@ -625,6 +637,7 @@ main/                       ESP-IDF layer
 test/                       host unit tests
 install.sh                  first install: find the board, Wi-Fi, download, flash
 tools/
+  build-release.sh            build the release files for every flash size
   mock_dryer.py               simulate a dryer over serial (no hardware)
   probe_adapter.py            make a PC play the dryer: proves the USB CDC
                               path end to end with no dryer attached

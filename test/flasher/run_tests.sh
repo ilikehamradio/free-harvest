@@ -353,6 +353,33 @@ release_fixture example-owner/free-harvest
 flasher "$PLAIN_ANSWERS" --dry-run
 check "dry run prints the downloads, writes nothing" '[[ $RC -eq 0 ]] && has "$OUT" "[dry-run] curl -fL" && [[ ! -e "$T/repo/build-flasher" ]] && ! has "$LOG" "write-flash"' "$OUT"
 
+# sized_release: the fake release, with one set of files per flash size.
+sized_release() {
+    local f mb d a assets="" csv
+    release_fixture example-owner/free-harvest
+    for mb in 4 8 16; do
+        case $mb in 4) csv=partitions-4mb.csv ;; 8) csv=partitions.csv ;; 16) csv=partitions-16mb.csv ;; esac
+        make_pt "$ROOT/$csv" "$T/releases/files/partition-table-${mb}mb.bin"
+        make_image "$T/releases/files/bootloader-${mb}mb.bin" 9
+        make_image "$T/releases/files/hr_wifi_adapter-${mb}mb.bin" 9
+    done
+    for f in "$T"/releases/files/*mb.bin "$T/releases/files/ota_data_initial.bin"; do
+        a="$(basename "$f")"
+        d="$(sha256sum "$f" | cut -d' ' -f1)"
+        assets+="${assets:+,}{\"name\":\"$a\",\"browser_download_url\":\"https://github.com/x/y/releases/download/v9.9.9/$a\",\"digest\":\"sha256:$d\"}"
+    done
+    printf '{"tag_name":"v9.9.9","assets":[%s]}\n' "$assets" >"$T/releases/example-owner_free-harvest.json"
+}
+for mb in 4 8 16 32; do
+    new_env esptool python3 curl
+    add_port ttyUSB0 10c4:ea60
+    STUB_FLASH=${mb}MB
+    sized_release
+    flasher "$PLAIN_ANSWERS"
+    want=$mb; [[ $mb == 32 ]] && want=16
+    check "$mb MB board downloads the $want MB files" '[[ $RC -eq 0 && $(grep -c "^curl.*-${want}mb.bin$" "$STUB_LOG") -eq 3 && $(grep -c "^curl.*mb.bin$" "$STUB_LOG") -eq 3 ]] && has "$LOG" "write-flash"' "$OUT"
+done
+
 echo "=== --build with ESP-IDF ==="
 new_env esptool idf.py python3
 add_port ttyUSB0 10c4:ea60

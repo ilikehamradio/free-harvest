@@ -7,7 +7,7 @@
 #   bash install.sh             that's all most people need
 #   bash install.sh --help      options for building from source and so on
 #
-# Supported: ESP32-S3 with 4, 8 or 16 MB flash (releases need 8 MB or more).
+# Supported: ESP32-S3 with 4 MB of flash or more.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,7 +19,8 @@ BAUD=460800
 USER_AGENT="free-harvest-installer"
 # The partition table always sits at 0x8000 (CONFIG_PARTITION_TABLE_OFFSET).
 PT_OFFSET=0x8000
-# Release assets, in write-flash order.
+# Release files, in write-flash order. A release may carry one set per flash
+# size (bootloader-16mb.bin) or a single unsized set (bootloader.bin).
 RELEASE_FILES="bootloader.bin partition-table.bin ota_data_initial.bin hr_wifi_adapter.bin"
 
 # Test hooks (the test harness points these at fake devices).
@@ -699,6 +700,18 @@ asset_field() {  # asset_field JSON NAME FIELD
     json_get "$1" 'next((a.get(sys.argv[2]) for a in d.get("assets", []) if a.get("name") == sys.argv[1]), None)' "$2" "$3"
 }
 
+# release_asset JSON NAME: the name this release uses for NAME on this board, or
+# nothing if it has neither a file for the flash size nor an unsized one.
+release_asset() {
+    local n
+    for n in "${2%.bin}-${LAYOUT_MB}mb.bin" "$2"; do
+        if [[ -n "$(asset_field "$1" "$n" browser_download_url)" ]]; then
+            echo "$n"
+            return 0
+        fi
+    done
+}
+
 # json_get JSON EXPR ARGS...: evaluate a Python expression over the parsed
 # JSON (as d). Prints nothing if it is missing or the JSON is bad.
 json_get() {
@@ -711,7 +724,7 @@ print(v if v is not None else '')" "$@" 2>/dev/null || true
 }
 
 download_release() {
-    local repo json="" tag="" name url digest dir got found=0 missing lay need_mb
+    local repo json="" tag="" name asset url digest dir got found=0 missing lay need_mb
     command -v curl >/dev/null 2>&1 || die "curl is needed to download a release."
     say
     for repo in "${RELEASE_REPOS[@]}"; do
@@ -724,7 +737,7 @@ download_release() {
         tag=$(json_get "$json" 'd.get("tag_name")')
         missing=0
         for name in $RELEASE_FILES; do
-            [[ -n "$(asset_field "$json" "$name" browser_download_url 2>/dev/null || true)" ]] || missing=1
+            [[ -n "$(release_asset "$json" "$name")" ]] || missing=1
         done
         if [[ -z "$tag" || "$missing" == 1 ]]; then
             say "  $repo's latest release has no flashable files."
@@ -746,19 +759,20 @@ download_release() {
     if [[ "$DRY_RUN" == 1 ]]; then
         for name in $RELEASE_FILES; do
             run curl -fL --retry 3 -H "User-Agent: $USER_AGENT" -o "$dir/$name" \
-                "$(asset_field "$json" "$name" browser_download_url)"
+                "$(asset_field "$json" "$(release_asset "$json" "$name")" browser_download_url)"
         done
-        # The release's layout is only known once it is downloaded; releases
-        # are built from sdkconfig.defaults, i.e. partitions.csv.
+        # The release's layout is only known once it is downloaded, but these
+        # offsets are the same in every layout.
         read -r L_NVS_OFF L_NVS_SIZE L_OTADATA_OFF L_APP_OFF L_END <<<"$(layout_from_csv "$REPO_DIR/partitions.csv" 2>/dev/null || echo "36864 24576 61440 131072 7471104")"
         return 0
     fi
 
     mkdir -p "$dir"
     for name in $RELEASE_FILES; do
-        url=$(asset_field "$json" "$name" browser_download_url)
-        digest=$(asset_field "$json" "$name" digest)
-        say "  Downloading $name..."
+        asset=$(release_asset "$json" "$name")
+        url=$(asset_field "$json" "$asset" browser_download_url)
+        digest=$(asset_field "$json" "$asset" digest)
+        say "  Downloading $asset..."
         curl -fsSL --retry 3 -H "User-Agent: $USER_AGENT" -o "$dir/$name" "$url" || die "download of $name failed."
         if [[ "$digest" != sha256:* ]]; then
             rm -f "$dir/$name"
