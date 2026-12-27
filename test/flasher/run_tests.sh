@@ -54,8 +54,6 @@ new_env() {
     cp "$ROOT/install.sh" "$T/repo/"
     cp "$ROOT"/partitions*.csv "$ROOT/CMakeLists.txt" "$ROOT/sdkconfig.defaults" "$T/repo/"
     cp "$ROOT/main/hr_http.h" "$T/repo/main/"
-    git -C "$T/repo" init -q
-    git -C "$T/repo" remote add origin https://github.com/example-owner/free-harvest.git
     local s
     for s in "$@"; do ln -s "$STUBS/$s" "$T/bin/$s"; done
     : >"$T/log"
@@ -193,11 +191,11 @@ FH_SYSFS=/sys
 echo "=== the usual run: release, Wi-Fi, 16 MB board ==="
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest
+release_fixture ilikehamradio/free-harvest
 STUB_SERIAL_LINE=$'\033[0;32mI (5123) hr_wifi: connected, ip 203.0.113.7\033[0m'
-flasher "$WIFI_ANSWERS"
+flasher "\n$WIFI_ANSWERS"
 check "exits 0 with no Docker, ESP-IDF or jq" '[[ $RC -eq 0 ]]' "$OUT"
-check "only four questions" '[[ $(grep -oE "\((Y/n|y/N)\): |Wi-Fi name: |hidden as you type\): " <<<"$OUT" | wc -l) -eq 4 ]]' "$OUT"
+check "only five questions" '[[ $(grep -oE "\((Y/n|y/N)\): |Wi-Fi name: |hidden as you type\): |Choose 1 or 2" <<<"$OUT" | wc -l) -eq 5 ]]' "$OUT"
 check "finds the board" 'has "$OUT" "Found an ESP32-S3 with 16 MB on $T/dev/ttyUSB0"'
 check "checks the download" 'has "$OUT" "Downloaded and checked"'
 check "README offsets, plus Wi-Fi at 0x9000" 'R="$T/repo/build-flasher/release-v9.9.9"; has "$LOG" "write-flash 0x0 $R/bootloader.bin 0x8000 $R/partition-table.bin 0xf000 $R/ota_data_initial.bin 0x20000 $R/hr_wifi_adapter.bin 0x9000 "'
@@ -215,12 +213,12 @@ check "next step: dryer USB port" 'has "$OUT" "labelled USB, to the"'
 echo "=== install tools fetched into a private folder ==="
 new_env python3 curl
 add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest
-flasher "$WIFI_ANSWERS"
+release_fixture ilikehamradio/free-harvest
+flasher "\n$WIFI_ANSWERS"
 check "no esptool: makes its own copy and installs" '[[ $RC -eq 0 ]] && has "$LOG" "pip install" && has "$LOG" "write-flash 0x0"' "$OUT"
 check "kept inside the ignored build folder" '[[ -x "$T/repo/build-flasher/venv/bin/python" ]]'
 : >"$STUB_LOG"
-flasher "$WIFI_ANSWERS"
+flasher "\n$WIFI_ANSWERS"
 check "second run reuses it" '[[ $RC -eq 0 ]] && ! has "$LOG" "pip install"' "$OUT"
 new_env python3 curl
 add_port ttyUSB0 10c4:ea60
@@ -236,9 +234,9 @@ if [[ -n "${REAL_NVS_PY:-}" ]]; then
     echo "=== real NVS generator ==="
     new_env esptool python3 curl
     add_port ttyUSB0 10c4:ea60
-    release_fixture example-owner/free-harvest
+    release_fixture ilikehamradio/free-harvest
     STUB_REAL_NVS_PY="$REAL_NVS_PY"
-    flasher "$WIFI_ANSWERS"
+    flasher "\n$WIFI_ANSWERS"
     check "exits 0" '[[ $RC -eq 0 ]]' "$OUT"
     check "real image held the SSID" 'has "$LOG" "nvs-has-ssid" && has "$LOG" "nvs-mode 600"'
     NVSP="$(sed -n "s/^nvs-path //p" <<<"$LOG")"
@@ -249,30 +247,30 @@ fi
 echo "=== Wi-Fi skipped or mistyped ==="
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest
-flasher "$PLAIN_ANSWERS"
+release_fixture ilikehamradio/free-harvest
+flasher "\n$PLAIN_ANSWERS"
 check "exits 0" '[[ $RC -eq 0 ]]' "$OUT"
 check "saved settings left alone" '! has "$LOG" "0x9000" && ! has "$LOG" "nvsgen"'
 check "explains the setup hotspot" 'has "$OUT" "HR-Adapter-Setup" && has "$OUT" "http://192.168.4.1"'
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest
+release_fixture ilikehamradio/free-harvest
 STUB_SERIAL_LINE='W (9000) hr_wifi: join failed 5 times (reason 15)'
-flasher "\n$FAKE_SSID\nshort\n$FAKE_PASS\n\n"
+flasher "\n\n$FAKE_SSID\nshort\n$FAKE_PASS\n\n"
 check "too short a password is refused, then accepted" '[[ $RC -eq 0 ]] && has "$OUT" "8 to 63 characters" && no_secret_left' "$OUT"
 check "a wrong password is explained, with the phone setup" 'has "$OUT" "couldn'"'"'t join" && has "$OUT" "HR-Adapter-Setup"'
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest
-flasher "\n$FAKE_SSID\n\ny\n\n"
+release_fixture ilikehamradio/free-harvest
+flasher "\n\n$FAKE_SSID\n\ny\n\n"
 check "open network accepted" '[[ $RC -eq 0 ]] && has "$LOG" "0x9000"' "$OUT"
 
 echo "=== esptool v4 spellings ==="
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest
+release_fixture ilikehamradio/free-harvest
 STUB_ESPTOOL_VER=4
-flasher "$WIFI_ANSWERS"
+flasher "\n$WIFI_ANSWERS"
 check "uses flash_id and write_flash" '[[ $RC -eq 0 ]] && has "$LOG" " flash_id" && has "$LOG" " write_flash 0x0 "' "$OUT"
 
 echo "=== wrong boards are refused ==="
@@ -287,9 +285,9 @@ done
 echo "=== finding the board ==="
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest
+release_fixture ilikehamradio/free-harvest
 STUB_FAIL_COUNT=1
-flasher "\n$PLAIN_ANSWERS"
+flasher "\n\n$PLAIN_ANSWERS"
 check "no answer: explains BOOT/RESET, retry works" '[[ $RC -eq 0 ]] && has "$OUT" "Hold BOOT, tap RESET"' "$OUT"
 new_env esptool python3 curl
 flasher "\n"
@@ -312,51 +310,58 @@ check "two unknown ports: asks, uses the choice" '[[ $RC -eq 0 ]] && has "$OUT" 
 echo "=== stopping and erasing ==="
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest
-flasher "\n$FAKE_SSID\n$FAKE_PASS\nn\n"
+release_fixture ilikehamradio/free-harvest
+flasher "\n\n$FAKE_SSID\n$FAKE_PASS\nn\n"
 check "answering no installs nothing" '[[ $RC -eq 0 ]] && ! has "$LOG" "write-flash" && ! has "$LOG" "curl" && no_secret_left'
-flasher "\n$FAKE_SSID\n"
+flasher "\n\n$FAKE_SSID\n"
 check "input closed mid-way: stops, nothing left" '[[ $RC -ne 0 ]] && has "$OUT" "input closed" && no_secret_left'
-flasher "$PLAIN_ANSWERS" --erase
+flasher "\n$PLAIN_ANSWERS" --erase
 check "--erase warns, and wipes before writing" '[[ $RC -eq 0 ]] && has "$OUT" "will be wiped" && [[ "$(grep -oE "erase-flash|write-flash" "$STUB_LOG" | head -1)" == erase-flash ]]' "$OUT"
 
 echo "=== releases ==="
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
 release_fixture SloPOS/free-harvest
-flasher "$PLAIN_ANSWERS"
-check "fork has no release: falls back to upstream" '[[ $RC -eq 0 ]] && has "$OUT" "Found SloPOS/free-harvest v9.9.9"' "$OUT"
+flasher "\n$PLAIN_ANSWERS"
+check "another project's release is never used by itself" '[[ $RC -ne 0 ]] && has "$OUT" "get a release of ilikehamradio/free-harvest" && ! has "$LOG" "SloPOS" && ! has "$LOG" "write-flash"' "$OUT"
+flasher "$PLAIN_ANSWERS" --download --repo SloPOS/free-harvest
+check "--repo picks another, --download skips the question" '[[ $RC -eq 0 ]] && has "$OUT" "Found SloPOS/free-harvest v9.9.9" && ! has "$OUT" "Which firmware"' "$OUT"
+
+echo "=== choosing the firmware ==="
+new_env esptool idf.py python3 curl
+add_port ttyUSB0 10c4:ea60
+flasher "3\n2\n$PLAIN_ANSWERS"
+check "option 2 builds from source; a wrong answer asks again" '[[ $RC -eq 0 ]] && has "$OUT" "type 1 or 2" && has "$LOG" "idf.py -C" && ! has "$LOG" "curl "' "$OUT"
+check "shows the disclaimer first" '[[ "$(grep -n "USE AT YOUR OWN RISK" <<<"$OUT" | cut -d: -f1)" -lt "$(grep -n "Looking for the board" <<<"$OUT" | cut -d: -f1)" ]] && has "$OUT" "at your own risk?"'
+
+echo "=== release problems ==="
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
-flasher "$PLAIN_ANSWERS"
-check "no release at all: clear error" '[[ $RC -ne 0 ]] && has "$OUT" "no release with firmware files"' "$OUT"
-new_env esptool python3 curl
-add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest hr_wifi_adapter.bin
-flasher "$PLAIN_ANSWERS" --erase
+release_fixture ilikehamradio/free-harvest hr_wifi_adapter.bin
+flasher "\n$PLAIN_ANSWERS" --erase
 check "bad checksum: refused, deleted, board not wiped" '[[ $RC -ne 0 ]] && has "$OUT" "doesn'"'"'t match its published SHA-256" && [[ ! -e "$T/repo/build-flasher/release-v9.9.9/hr_wifi_adapter.bin" ]] && ! has "$LOG" "write-flash" && ! has "$LOG" "erase-flash"'
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest
-sed -i.bak 's/"digest"/"nodigest"/g' "$T/releases/example-owner_free-harvest.json"
-flasher "$PLAIN_ANSWERS"
+release_fixture ilikehamradio/free-harvest
+sed -i.bak 's/"digest"/"nodigest"/g' "$T/releases/ilikehamradio_free-harvest.json"
+flasher "\n$PLAIN_ANSWERS"
 check "missing checksum: refused" '[[ $RC -ne 0 ]] && has "$OUT" "no published checksum" && ! has "$LOG" "write-flash"' "$OUT"
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
 STUB_FLASH=4MB
-release_fixture example-owner/free-harvest
-flasher "$PLAIN_ANSWERS"
-check "8 MB release on a 4 MB board: refused, points to --build" '[[ $RC -ne 0 ]] && has "$OUT" "laid out for 8 MB" && has "$OUT" "--build" && ! has "$LOG" "write-flash"'
+release_fixture ilikehamradio/free-harvest
+flasher "\n$PLAIN_ANSWERS"
+check "8 MB release on a 4 MB board: refused, points to --build" '[[ $RC -ne 0 ]] && has "$OUT" "laid out for 8 MB" && has "$OUT" "build from source" && ! has "$LOG" "write-flash"'
 new_env esptool python3 curl
 add_port ttyUSB0 10c4:ea60
-release_fixture example-owner/free-harvest
-flasher "$PLAIN_ANSWERS" --dry-run
+release_fixture ilikehamradio/free-harvest
+flasher "\n$PLAIN_ANSWERS" --dry-run
 check "dry run prints the downloads, writes nothing" '[[ $RC -eq 0 ]] && has "$OUT" "[dry-run] curl -fL" && [[ ! -e "$T/repo/build-flasher" ]] && ! has "$LOG" "write-flash"' "$OUT"
 
 # sized_release: the fake release, with one set of files per flash size.
 sized_release() {
     local f mb d a assets="" csv
-    release_fixture example-owner/free-harvest
+    release_fixture ilikehamradio/free-harvest
     for mb in 4 8 16; do
         case $mb in 4) csv=partitions-4mb.csv ;; 8) csv=partitions.csv ;; 16) csv=partitions-16mb.csv ;; esac
         make_pt "$ROOT/$csv" "$T/releases/files/partition-table-${mb}mb.bin"
@@ -368,14 +373,14 @@ sized_release() {
         d="$(sha256sum "$f" | cut -d' ' -f1)"
         assets+="${assets:+,}{\"name\":\"$a\",\"browser_download_url\":\"https://github.com/x/y/releases/download/v9.9.9/$a\",\"digest\":\"sha256:$d\"}"
     done
-    printf '{"tag_name":"v9.9.9","assets":[%s]}\n' "$assets" >"$T/releases/example-owner_free-harvest.json"
+    printf '{"tag_name":"v9.9.9","assets":[%s]}\n' "$assets" >"$T/releases/ilikehamradio_free-harvest.json"
 }
 for mb in 4 8 16 32; do
     new_env esptool python3 curl
     add_port ttyUSB0 10c4:ea60
     STUB_FLASH=${mb}MB
     sized_release
-    flasher "$PLAIN_ANSWERS"
+    flasher "\n$PLAIN_ANSWERS"
     want=$mb; [[ $mb == 32 ]] && want=16
     check "$mb MB board downloads the $want MB files" '[[ $RC -eq 0 && $(grep -c "^curl.*-${want}mb.bin$" "$STUB_LOG") -eq 3 && $(grep -c "^curl.*mb.bin$" "$STUB_LOG") -eq 3 ]] && has "$LOG" "write-flash"' "$OUT"
 done

@@ -12,6 +12,9 @@ dryer appears in Home Assistant automatically.
 Start a batch, configure a recipe, end a run, add drying time — from your phone, over
 your own network. No cloud account. No vendor lock-in.
 
+> ⚠️ **Use at your own risk.** Unofficial software, not made or supported by Harvest
+> Right, with no warranty. See the [disclaimer](#disclaimer).
+
 Stop by our discord and say hey: https://discord.gg/KphHBYh9KC
 
 > ## ✅ Dryer firmware — both builds are supported
@@ -95,6 +98,10 @@ Two ways to run it:
 ---
 
 ## Remote control, and its limits
+
+> ⚠️ **Use remote control at your own risk.** It starts and stops a real machine
+> with a heater and a vacuum pump. Make sure the dryer is ready, and nobody is
+> working on it, before you start anything remotely.
 
 **Free Harvest can start, configure and end a cycle.** Earlier versions of this
 README said that was impossible. It was wrong, and the correction is worth
@@ -203,8 +210,12 @@ shut the drain valve by hand.
 bash install.sh
 ```
 
-It finds the board, downloads and checks the latest release, asks for your Wi-Fi
-name and password, and installs. At the end it shows the adapter's address and
+> ⚠️ **Install at your own risk.** You are putting unofficial software on hardware
+> that controls your freeze dryer.
+
+It finds the board, then asks whether to use the ready-made firmware from this
+repository (recommended) or build it from source. It asks for your Wi-Fi name and
+password, and installs. At the end it shows the adapter's address and
 what to do next. You need Python 3 and an internet connection; anything else it
 needs goes in this folder, not on your system.
 
@@ -219,9 +230,9 @@ Good to know:
   file only while the board is being written.
 - It works on any ESP32-S3 board with 4 MB of flash or more, and picks the right
   files for the size it finds.
-- `--erase` wipes the board first. `--build` builds the firmware from this folder
-  instead of downloading it, which needs ESP-IDF or Docker. `--help` lists the
-  rest.
+- Building from source needs ESP-IDF or Docker, and the Docker image is a download
+  of several GB. Downloaded firmware is checked against its published checksums.
+- `--erase` wipes the board first, and `--help` lists the other options.
 
 On Windows, use Option A.
 
@@ -523,6 +534,8 @@ the dryer keeps names in comma-separated records.
 
 ## Updating (OTA)
 
+> ⚠️ **Update at your own risk**, and not while a batch is running.
+
 No cable needed after the first flash — **and from v0.3.4 onward a bad update
 reverts itself.**
 
@@ -722,6 +735,13 @@ free of ESP-IDF dependencies and covered by tests — `bash test/run_tests.sh` m
 
 MIT — see [LICENSE](LICENSE).
 
+## Disclaimer
+
+**Use at your own risk.** This software comes with no warranty of any kind. It can
+start, change and end batches on your freeze dryer, and it may contain mistakes.
+You are responsible for your machine, your food and your safety. Don't rely on it
+as the only way you watch a running batch, and check with Harvest Right if you are
+worried about your warranty.
+
 Not affiliated with, endorsed by, or supported by Harvest Right. "Harvest Right" is a
-trademark of its respective owner. Use at your own risk; this software does not control
-your freeze dryer and cannot make it unsafe, but you are responsible for your machine.
+trademark of its respective owner.

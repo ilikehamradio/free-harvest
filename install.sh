@@ -14,7 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$SCRIPT_DIR"
 
 IDF_IMAGE="espressif/idf:v6.0.1"
-UPSTREAM_REPO="SloPOS/free-harvest"
+RELEASE_REPO="ilikehamradio/free-harvest"
 BAUD=460800
 USER_AGENT="free-harvest-installer"
 # The partition table always sits at 0x8000 (CONFIG_PARTITION_TABLE_OFFSET).
@@ -32,7 +32,6 @@ DRY_RUN=0
 ERASE=0
 PORT=""
 PORT_KIND=""
-RELEASE_REPOS=()
 
 # Board
 CHIP=""          # esp32s3
@@ -42,7 +41,7 @@ LAYOUT_MB=""
 BOOT_OFFSET=""
 
 # Firmware
-SOURCE=release   # release | build
+SOURCE=""        # release | build; asked if not given
 BUILDER=""       # local | docker
 FW_BOOT="" FW_PT="" FW_OTA="" FW_APP=""
 FW_LABEL=""
@@ -75,6 +74,14 @@ err()  { printf '%s%s%s\n' "$RED" "$*" "$NC" >&2; }
 die()  { err "Error: $*"; exit 1; }
 abort() { say "Aborted. Nothing was installed."; exit 0; }
 
+disclaimer() {
+    say
+    info "USE AT YOUR OWN RISK. This is unofficial software, not made or supported by"
+    info "Harvest Right, and it comes with no warranty. It can control your freeze dryer."
+    info "You are responsible for your machine, your food and your safety."
+    say
+}
+
 usage() {
     cat <<'EOF'
 Usage: bash install.sh [options]
@@ -82,15 +89,18 @@ Usage: bash install.sh [options]
 Plug the board's UART port into this computer, then run it with no options.
 
   --erase          Wipe the whole board first (settings, recipes, logbook).
-  --build          Build the firmware from this folder instead of downloading
-                   the release. Needs ESP-IDF or Docker (a several GB download).
+  --download       Use the ready-made firmware, without asking.
+  --build          Build the firmware from this folder, without asking. Needs
+                   ESP-IDF or Docker (a several GB download).
   --port PORT      Serial port to use, e.g. /dev/ttyUSB0 or /dev/cu.usbserial-1
   --repo OWNER/NAME
-                   GitHub repository to download releases from. Default: this
-                   checkout's origin, then the upstream project.
+                   GitHub repository to download releases from. Default:
+                   ilikehamradio/free-harvest.
   --dry-run        Show the build, download, erase and flash commands instead
                    of running them. The board is still read.
   -h, --help       Show this help.
+
+Use at your own risk. Not affiliated with Harvest Right.
 EOF
 }
 
@@ -409,7 +419,7 @@ check_docker() {
         err "Neither ESP-IDF (idf.py) nor Docker was found."
         say "  Install Docker: https://docs.docker.com/get-docker/"
         say "  Or ESP-IDF:     https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/"
-        say "  Or run this again without --build to download the release."
+        say "  Or run this again and choose the ready-made firmware."
         exit 1
     fi
     if ! docker info >/dev/null 2>&1; then
@@ -544,6 +554,24 @@ choose_layout() {
     BOOT_OFFSET=0x0
 }
 
+choose_source() {
+    if [[ -z "$SOURCE" ]]; then
+        say
+        say "Which firmware?"
+        say "  1) Ready-made, from github.com/$RELEASE_REPO  (recommended)"
+        say "  2) Build it from the source code in this folder  (slow; needs Docker or ESP-IDF)"
+        while true; do
+            ask "  Choose 1 or 2 [1]: "
+            case "${REPLY:-1}" in
+                1) SOURCE=release; break ;;
+                2) SOURCE=build; break ;;
+                *) err "  Please type 1 or 2." ;;
+            esac
+        done
+    fi
+    [[ "$SOURCE" != build ]] || check_build_tools
+}
+
 check_build_tools() {
     [[ -f "$REPO_DIR/CMakeLists.txt" && -f "$REPO_DIR/$PT_CSV" ]] \
         || die "building needs a full copy of the Free Harvest repository (missing $REPO_DIR/$PT_CSV)."
@@ -602,7 +630,7 @@ summary() {
     fi
     [[ "$ERASE" == 1 ]] && err "  Erase:       everything on the board will be wiped first"
     say
-    ask_yn "Install now?" y || abort
+    ask_yn "Install now, at your own risk?" y || abort
 }
 
 build_firmware() {
@@ -687,15 +715,6 @@ check_flash_args() {
     done <"$1"
 }
 
-default_release_repos() {
-    local url slug
-    url=$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null || true)
-    slug=$(printf '%s\n' "$url" | sed -nE 's#^(https://github\.com/|git@github\.com:)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')
-    RELEASE_REPOS=()
-    [[ -n "$slug" ]] && RELEASE_REPOS+=("$slug")
-    [[ "$slug" == "$UPSTREAM_REPO" ]] || RELEASE_REPOS+=("$UPSTREAM_REPO")
-}
-
 asset_field() {  # asset_field JSON NAME FIELD
     json_get "$1" 'next((a.get(sys.argv[2]) for a in d.get("assets", []) if a.get("name") == sys.argv[1]), None)' "$2" "$3"
 }
@@ -724,29 +743,19 @@ print(v if v is not None else '')" "$@" 2>/dev/null || true
 }
 
 download_release() {
-    local repo json="" tag="" name asset url digest dir got found=0 missing lay need_mb
+    local repo="$RELEASE_REPO" json tag name asset url digest dir got missing lay need_mb
     command -v curl >/dev/null 2>&1 || die "curl is needed to download a release."
     say
-    for repo in "${RELEASE_REPOS[@]}"; do
-        info "Looking for the latest release of $repo..."
-        if ! json=$(curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: $USER_AGENT" \
-                "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null); then
-            say "  $repo has no releases."
-            continue
-        fi
-        tag=$(json_get "$json" 'd.get("tag_name")')
-        missing=0
-        for name in $RELEASE_FILES; do
-            [[ -n "$(release_asset "$json" "$name")" ]] || missing=1
-        done
-        if [[ -z "$tag" || "$missing" == 1 ]]; then
-            say "  $repo's latest release has no flashable files."
-            continue
-        fi
-        found=1
-        break
+    info "Looking for the latest release of $repo..."
+    json=$(curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: $USER_AGENT" \
+        "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null) \
+        || die "couldn't get a release of $repo. Check your internet connection, or run this again and build from source."
+    tag=$(json_get "$json" 'd.get("tag_name")')
+    missing=0
+    for name in $RELEASE_FILES; do
+        [[ -n "$(release_asset "$json" "$name")" ]] || missing=1
     done
-    [[ "$found" == 1 ]] || die "no release with firmware files was found. Check your internet connection, or build it yourself with --build."
+    [[ -n "$tag" && "$missing" == 0 ]] || die "the latest release of $repo has no firmware for this board. Run this again and build from source."
 
     ok "  Found $repo $tag"
     dir="$REPO_DIR/build-flasher/release-${tag//[^A-Za-z0-9._-]/_}"
@@ -790,7 +799,7 @@ download_release() {
     read -r L_NVS_OFF L_NVS_SIZE L_OTADATA_OFF L_APP_OFF L_END <<<"$lay"
     need_mb=$(( (L_END + 1048575) / 1048576 ))
     if [[ "$L_END" -gt $((FLASH_MB * 1048576)) ]]; then
-        die "this release is laid out for ${need_mb} MB of flash, but the board has ${FLASH_MB} MB. Run this again with --build to build it for your board."
+        die "this release is laid out for ${need_mb} MB of flash, but the board has ${FLASH_MB} MB. Run this again and build from source for your board."
     fi
 }
 
@@ -928,6 +937,7 @@ main() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --dry-run) DRY_RUN=1; shift ;;
+            --download) SOURCE=release; shift ;;
             --build) SOURCE=build; shift ;;
             --erase) ERASE=1; shift ;;
             --port)
@@ -935,12 +945,11 @@ main() {
                 PORT="$2"; shift 2 ;;
             --repo)
                 [[ "${2:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { usage; die "--repo needs OWNER/NAME."; }
-                RELEASE_REPOS=("$2"); shift 2 ;;
+                RELEASE_REPO="$2"; shift 2 ;;
             -h|--help) usage; exit 0 ;;
             *) usage; die "unknown option: $1" ;;
         esac
     done
-    [[ ${#RELEASE_REPOS[@]} -gt 0 ]] || default_release_repos
 
     trap cleanup EXIT
     trap 'exit 130' INT TERM HUP
@@ -948,12 +957,13 @@ main() {
     say "${BLUE}==== Free Harvest installer ====${NC}"
     [[ "$DRY_RUN" == 1 ]] && info "Dry run: commands are shown, not run."
 
+    disclaimer
     pick_port
     warn_native_port
     setup_tools
     detect_board
     choose_layout
-    [[ "$SOURCE" == build ]] && check_build_tools
+    choose_source
     ask_wifi
     summary
 

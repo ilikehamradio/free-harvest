@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**The installer asks which firmware to use:** the ready-made release from
+ilikehamradio/free-harvest, or a build from source. It no longer falls back to
+another project's release. It and the README now say to use this at your own risk.
+
 ## v1.3.0
 
 **Newer dryers get the encoded handshake automatically.** It is chosen by build
