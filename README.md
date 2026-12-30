@@ -182,7 +182,7 @@ shut the drain valve by hand.
 |---|---|
 | **ESP32-S3 board** | Must be an **ESP32-S3**: it needs native USB, and the current firmware does not fit an ESP32-S2 (its static RAM overflows the S2 at link time). An ESP32-S3 N16R8 DevKitC-1 works best: [https://amzn.to/4hGcVpa](https://amzn.to/4zDtFEi). ~$12. |
 | **USB-C to USB-A cable** | From the board's **USB** port to the freeze dryer's USB-A port. |
-| Freeze dryer | Harvest Right, firmware v6.x. Both `6.0.641041` (plaintext) and `6.0.644170` (encoded) are supported. |
+| Freeze dryer | Harvest Right, firmware v6.x. Both `6.0.641041` (plaintext) and `6.0.644170` (encoded) are supported; `6.3.667160` (encoded) is confirmed idle, not yet through a batch. |
 
 > ### ⚠️ The original ESP32 will not work
 > A classic ESP32 (WROOM-32, DevKitC-32) has **no USB device controller** — its USB
@@ -624,7 +624,7 @@ bash test/run_tests.sh
 bash test/flasher/run_tests.sh   # the flasher script, with fake esptool/idf.py/docker
 ```
 
-**About 10,500 checks across 18 suites.** Covers frame parsing, stream reassembly,
+**About 10,800 checks across 19 suites.** Covers frame parsing, stream reassembly,
 frame building, the command allow-list, telemetry decoding, phase detection, URL
 decoding, JSON output, the batch logbook, the trend store, the 6.0.644170
 decoder, the Wi-Fi no-IP watchdog and the dryer's file protocol.

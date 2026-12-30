@@ -1,6 +1,29 @@
 # Changelog
 
-## Unreleased
+## v1.2.4
+
+**The "this run" graph and the frame log no longer stop recording.** The
+adapter's storage could jam for good while nearly half of it was still free:
+every write failed, across restarts, until the log was cleared. The graph then
+lived only in memory and was lost at the next restart. This was not new in
+v1.2.3; the storage code had not changed since v1.2.0.
+
+- The frame log now keeps to half the partition instead of nearly all of it.
+  **An older, larger log is trimmed at the first start, so download it first if
+  you want all of it.**
+- A write that fails is retried after giving up the oldest part of the log, and
+  then after remounting the storage. The logbook is covered too.
+- The graph is saved every 5 minutes instead of every 30 seconds, and once more
+  before an update restarts the adapter. A power cut can cost its last few
+  minutes, which show as a gap.
+
+## v1.2.3
+
+**Newer encoded dryers are recognised by build number.** `6.3.667160` needs the
+handshake `6.0.644170` does, but detection matched that one version exactly.
+Build 644170 and later now switch by themselves.
+
+**The web page is sent gzipped, has a tab icon, and can be added as an app.**
 
 **The installer asks which firmware to use:** the ready-made release from
 ilikehamradio/free-harvest, or a build from source. It no longer falls back to

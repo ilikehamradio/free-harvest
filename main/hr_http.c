@@ -64,7 +64,7 @@ static httpd_handle_t s_httpd;
 /* Latest decoded telemetry, published by the frame observer in main.c. */
 static hr_telemetry_t s_tel;
 static bool s_tel_valid;
-static uint32_t s_tel_ms; /* when it arrived, for the staleness check */
+static uint64_t s_tel_ms; /* when it arrived, for the staleness check */
 /*
  * Running/idle is decided by whether the dryer's elapsed counter is actually
  * ADVANCING - it retains the previous batch's value when idle, so a non-zero
@@ -93,8 +93,7 @@ int32_t hr_http_extra_dry_s(void)
  * hr_http_use_lock() so both sides serialise on one lock.
  *
  * The same lock covers s_tel / s_tracker / s_dry: they are ~80-100 byte
- * structs written by the USB task (and s_tracker by the main loop every
- * 250 ms) and read by httpd. Without it a reader could see half of one STAT
+ * structs updated together by the USB task and read by httpd. Without it a reader could see half of one STAT
  * and half of the next - and live_screen() is what decides whether a CLICK
  * goes out. The setters may run before hr_http_use_lock(); they skip locking
  * until it exists.
@@ -109,9 +108,14 @@ void hr_http_set_telemetry(const hr_telemetry_t *t)
 {
     if (t != NULL && t->valid) {
         LOCK_IF();
+        if (!s_tracker_ready) {
+            hr_phase_tracker_init(&s_tracker);
+            s_tracker_ready = true;
+        }
+        s_tel_ms = (uint64_t)(esp_timer_get_time() / 1000);
+        hr_phase_tracker_update(&s_tracker, t, (unsigned long)s_tel_ms);
         s_tel = *t;
         s_tel_valid = true;
-        s_tel_ms = (uint32_t)(esp_timer_get_time() / 1000);
         /* Watch the SCREEN rather than our own commands: most
          * More Dry Time presses happen on the panel by hand. */
         hr_dry_observe(&s_dry, (int)t->type);
@@ -129,15 +133,6 @@ void hr_http_set_encring(hr_encring_t *r)
     s_encring = r;
 }
 
-void hr_http_set_tracker(const hr_phase_tracker_t *tr)
-{
-    if (tr != NULL) {
-        LOCK_IF();
-        s_tracker = *tr;
-        s_tracker_ready = true;
-        UNLOCK_IF();
-    }
-}
 
 /* -------------------------------------------------------------------- */
 /* Small helpers                                                         */
@@ -271,10 +266,14 @@ static esp_err_t h_state(httpd_req_t *req)
     /* Snapshot the telemetry under the same lock its writers take. */
     hr_telemetry_t tel = s_tel;
     bool tel_valid = s_tel_valid;
+    uint64_t tel_ms = s_tel_ms;
     hr_phase_tracker_t tracker = s_tracker;
     bool tracker_ready = s_tracker_ready;
     UNLOCK();
 
+    /* A successful HTTP poll is not evidence of a new dryer sample. */
+    uint64_t age = (uint64_t)(esp_timer_get_time() / 1000) - tel_ms;
+    long tel_age_ms = tel_valid ? (long)(age > 2147483647ULL ? 2147483647ULL : age) : -1;
     /* Cycle phase + live readings (empty/idle values when nothing seen yet). */
     hr_phase_t ph = tel_valid
                         ? hr_phase_of_tracked(&tel,
@@ -349,6 +348,7 @@ static esp_err_t h_state(httpd_req_t *req)
                      "\"sta_assoc\":%s,\"noip_s\":%lu,\"noip_episodes\":%u,"
                      "\"noip_dhcp_restarts\":%u,\"noip_reconnects\":%u,"
                      "\"phase\":%d,\"phase_label\":\"%s\",\"have_tel\":%s,"
+                     "\"tel_age_ms\":%ld,\"phase_clock_ok\":%s,\"purge_on\":%s,"
                      "\"temp_f\":%ld,\"pressure\":%ld,\"elapsed_s\":%ld,"
                      "\"prep_s\":%ld,\"mode\":\"%s\",\"stat_type\":%d,"
                      "\"freeze_pct\":%ld,\"freeze_eta_s\":%ld,"
@@ -380,6 +380,8 @@ static esp_err_t h_state(httpd_req_t *req)
                      noip.associated ? "true" : "false", noip.noip_s,
                      noip.episodes, noip.dhcp_restarts, noip.reconnects,
                      (int)ph, hr_phase_label(ph), tel_valid ? "true" : "false",
+                     tel_age_ms, tracker.phase_clock_ok ? "true" : "false",
+                     tel_valid && tel.purge_pump_on ? "true" : "false",
                      tel_valid ? tel.temperature_f : 0,
                      tel_valid ? tel.pressure_raw : 0,
                      tel_valid ? tel.batch_elapsed_s : 0,
@@ -1772,7 +1774,7 @@ static int live_screen(void)
     if (!hr_usb_mounted()) {
         return -1;
     }
-    uint32_t age = (uint32_t)(esp_timer_get_time() / 1000) - s_tel_ms;
+    uint64_t age = (uint64_t)(esp_timer_get_time() / 1000) - s_tel_ms;
     if (age > HR_LINK_TIMEOUT_MS) {
         return -1;
     }

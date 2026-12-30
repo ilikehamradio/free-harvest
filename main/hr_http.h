@@ -72,12 +72,6 @@ void hr_http_set_telemetry(const hr_telemetry_t *t);
 int32_t hr_http_extra_dry_s(void);
 
 /*
- * Publish the running/idle tracker so /api/state can distinguish "batch
- * running" from "stale elapsed counter left over from the last batch".
- */
-void hr_http_set_tracker(const hr_phase_tracker_t *tr);
-
-/*
  * Whether the owner has switched remote control on (Settings). Off until set,
  * and off if the setting cannot be read. Every path that can change the
  * dryer's state - HTTP or MQTT - must consult this, not only /api/control.

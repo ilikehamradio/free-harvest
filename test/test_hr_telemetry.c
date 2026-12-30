@@ -208,9 +208,9 @@ static void test_resumes_running_when_counter_moves_again(void)
     CHECK_INT(hr_phase_of_tracked(&t, &tr), HR_PHASE_RUNNING);
 }
 
-static void test_tick_can_expire_a_run(void)
+static void test_silence_does_not_prove_idle(void)
 {
-    TEST_CASE("tick expires a run");
+    TEST_CASE("silence does not prove idle");
     hr_phase_tracker_t tr;
     hr_telemetry_t t;
     hr_phase_tracker_init(&tr);
@@ -219,7 +219,7 @@ static void test_tick_can_expire_a_run(void)
     CHECK(tr.running);
     /* no frames at all for a long while */
     hr_phase_tracker_tick(&tr, 110000 + HR_RUN_STALE_MS + 1000);
-    CHECK(!tr.running);
+    CHECK(tr.running);
 }
 
 static void test_prep_still_detected_regardless_of_tracker(void)
@@ -524,13 +524,15 @@ static void test_vacuum_comparison_never_null(void)
 }
 
 /* ---- final dry + complete (from the 25.6h full-cycle MQTT capture) ---- */
-static void test_type6_is_final_dry(void)
+static void test_type6_status_distinguishes_drying(void)
 {
     /* 12.9h stage: temp holds high (~124F) while vacuum goes deepest (204um) */
-    TEST_CASE("type6 is final dry");
+    TEST_CASE("type6 status distinguishes drying from timed final dry");
     hr_telemetry_t t;
     CHECK(parse("STAT,6,0,0,0,124,204,60000,100,46,Auto,1,50,0,0,7,0,,\r", &t));
     CHECK_INT(t.type, 6);
+    CHECK_INT(hr_phase_of(&t), HR_PHASE_DRYING);
+    CHECK(parse("STAT,6,0,0,0,124,204,60000,100,47,Auto,1,50,0,0,7,0,,\r", &t));
     CHECK_INT(hr_phase_of(&t), HR_PHASE_FINAL_DRY);
     CHECK_INT(t.temperature_f, 124);
     CHECK(t.pressure_valid);
@@ -709,14 +711,35 @@ static void test_defrost_screens_are_labelled_only(void)
     CHECK_INT(hr_phase_of(&t), HR_PHASE_UNKNOWN);
 }
 
+static void test_clock_integrity(void)
+{
+    TEST_CASE("clock integrity and stage transitions");
+    hr_phase_tracker_t tr;
+    hr_telemetry_t t;
+    hr_phase_tracker_init(&tr);
+    feed(&tr, "STAT,5,0,0,0,20,440,21600,3600,46,Auto,1,50,0,0,7,0,,\r", 1000, &t);
+    CHECK(!tr.phase_clock_ok);
+    feed(&tr, "STAT,5,0,0,0,20,440,21676,3676,46,Auto,1,50,0,0,7,0,,\r", 77000, &t);
+    CHECK(tr.phase_clock_ok);
+    feed(&tr, "STAT,6,0,0,0,124,204,21691,3676,47,Auto,1,50,0,0,7,0,,\r", 92000, &t);
+    CHECK(!tr.phase_clock_ok);
+    feed(&tr, "STAT,6,0,0,0,124,204,21706,3676,47,Auto,1,50,0,0,7,0,,\r", 107000, &t);
+    CHECK(!tr.phase_clock_ok);
+    feed(&tr, "STAT,7,0,0,0,92,148066,21706,3676,48,Auto,1,1,0,0,7,0,,\r", 108000, &t);
+    CHECK(!tr.running);
+    feed(&tr, "STAT,1,0,0,0,69,127527,21706,0,38,1,1,Auto,v6.4,,\r", 109000, &t);
+    CHECK_INT(hr_phase_of_tracked(&t, &tr), HR_PHASE_IDLE);
+}
+
 int main(void)
 {
     test_type8_reads_the_pump_purge();
     test_purge_is_never_a_run();
     test_type44_decodes_as_final_dry();
     test_defrost_screens_are_labelled_only();
-    test_type6_is_final_dry();
+    test_type6_status_distinguishes_drying();
     test_type7_is_complete_and_vents();
+    test_clock_integrity();
     test_new_phase_labels();
     test_micron_conversions();
     test_vacuum_comparison_tiers();
@@ -740,7 +763,7 @@ int main(void)
     test_running_requires_advancing_elapsed();
     test_stale_elapsed_becomes_idle();
     test_resumes_running_when_counter_moves_again();
-    test_tick_can_expire_a_run();
+    test_silence_does_not_prove_idle();
     test_prep_still_detected_regardless_of_tracker();
     test_phase_idle();
     test_phase_preparing();
