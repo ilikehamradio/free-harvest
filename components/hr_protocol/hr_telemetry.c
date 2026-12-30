@@ -239,11 +239,20 @@ void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
     hr_phase_t phase = hr_phase_of(t);
     long de = t->batch_elapsed_s - tr->last_elapsed;
     long dp = t->phase_elapsed_s - tr->last_phase_elapsed;
-    if (phase != tr->last_phase || !tr->have || de < 0 || dp < 0 ||
+    bool stage_changed = phase != tr->last_phase;
+    bool stage_active = phase == HR_PHASE_FREEZING || phase == HR_PHASE_DRYING ||
+                        phase == HR_PHASE_FINAL_DRY;
+    bool previous_active = tr->last_phase == HR_PHASE_FREEZING ||
+                           tr->last_phase == HR_PHASE_DRYING ||
+                           tr->last_phase == HR_PHASE_FINAL_DRY;
+    if (!stage_active || !tr->have || de < 0 || dp < 0) tr->phase_needs_reset = false;
+    else if (stage_changed && previous_active && tr->last_phase_elapsed > 0)
+        tr->phase_needs_reset = true;
+    if (stage_changed || !tr->have || de < 0 || dp < 0 ||
         t->phase_elapsed_s < 0 || t->phase_elapsed_s > t->batch_elapsed_s) {
         tr->phase_clock_ok = false;
     } else if (de > 0) {
-        tr->phase_clock_ok = dp == de;
+        tr->phase_clock_ok = !tr->phase_needs_reset && dp == de;
     }
     if (!t->freeze_active) {
         tr->freeze_first_pct = tr->freeze_last_pct = -1;
@@ -262,6 +271,7 @@ void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
      */
     if (t->type == 17) {
         tr->have = false;
+        tr->running_known = false;
         tr->running = false;
         return;
     }
@@ -280,6 +290,7 @@ void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
         tr->have = true;
         tr->last_elapsed = t->batch_elapsed_s;
         tr->last_change_ms = now_ms;
+        tr->running_known = true;
         tr->running = false;
         return;
     }
@@ -291,6 +302,7 @@ void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
         tr->last_elapsed = t->batch_elapsed_s;
         tr->last_change_ms = now_ms;
         tr->running = false;
+        tr->running_known = t->batch_elapsed_s == 0;
         return;
     }
 
@@ -298,15 +310,18 @@ void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
         tr->last_elapsed = t->batch_elapsed_s;
         tr->last_change_ms = now_ms;
         tr->running = true;
+        tr->running_known = true;
     } else {
         if (t->batch_elapsed_s < tr->last_elapsed) {
             /* counter reset (new batch armed) - treat as a fresh baseline */
             tr->last_elapsed = t->batch_elapsed_s;
             tr->last_change_ms = now_ms;
             tr->running = false;
+            tr->running_known = t->batch_elapsed_s == 0;
         }
         if (now_ms - tr->last_change_ms > HR_RUN_STALE_MS) {
             tr->running = false;
+            tr->running_known = true;
         }
     }
 }
@@ -330,7 +345,8 @@ hr_phase_t hr_phase_of_tracked(const hr_telemetry_t *t,
     if (tr == NULL) {
         return hr_phase_of(t); /* legacy heuristic */
     }
-    return tr->running ? HR_PHASE_RUNNING : HR_PHASE_IDLE;
+    return !tr->running_known ? HR_PHASE_UNKNOWN :
+           tr->running ? HR_PHASE_RUNNING : HR_PHASE_IDLE;
 }
 
 /* ---- vacuum unit conversions ------------------------------------------- */

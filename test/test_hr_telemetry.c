@@ -165,6 +165,7 @@ static void test_running_requires_advancing_elapsed(void)
     hr_phase_tracker_init(&tr);
 
     feed(&tr, "STAT,1,0,0,0,69,127527,171,0,38,1,1,Auto,v6.4,,\r", 380000, &t);
+    CHECK_INT(hr_phase_of_tracked(&t, &tr), HR_PHASE_UNKNOWN);
     feed(&tr, "STAT,1,0,0,0,69,127527,186,0,38,1,1,Auto,v6.4,,\r", 395000, &t);
     CHECK_INT(hr_phase_of_tracked(&t, &tr), HR_PHASE_RUNNING);
 
@@ -725,9 +726,11 @@ static void test_clock_integrity(void)
     CHECK(!tr.phase_clock_ok);
     feed(&tr, "STAT,6,0,0,0,124,204,21706,3676,47,Auto,1,50,0,0,7,0,,\r", 107000, &t);
     CHECK(!tr.phase_clock_ok);
-    feed(&tr, "STAT,7,0,0,0,92,148066,21706,3676,48,Auto,1,1,0,0,7,0,,\r", 108000, &t);
+    feed(&tr, "STAT,6,0,0,0,124,204,21721,3691,47,Auto,1,50,0,0,7,0,,\r", 122000, &t);
+    CHECK(!tr.phase_clock_ok); /* inherited clock advanced but never reset */
+    feed(&tr, "STAT,7,0,0,0,92,148066,21721,3691,48,Auto,1,1,0,0,7,0,,\r", 123000, &t);
     CHECK(!tr.running);
-    feed(&tr, "STAT,1,0,0,0,69,127527,21706,0,38,1,1,Auto,v6.4,,\r", 109000, &t);
+    feed(&tr, "STAT,1,0,0,0,69,127527,21721,0,38,1,1,Auto,v6.4,,\r", 124000, &t);
     CHECK_INT(hr_phase_of_tracked(&t, &tr), HR_PHASE_IDLE);
 }
 

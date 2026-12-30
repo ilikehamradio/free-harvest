@@ -188,6 +188,8 @@ typedef struct {
     long last_phase_elapsed;
     hr_phase_t last_phase;
     bool phase_clock_ok;
+    bool phase_needs_reset;
+    bool running_known;
     long last_elapsed;      /* last seen batch_elapsed_s */
     unsigned long last_change_ms; /* when it last increased */
     unsigned long last_seen_ms;   /* when we last had a frame */
