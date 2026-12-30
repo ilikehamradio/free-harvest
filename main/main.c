@@ -24,6 +24,7 @@
 #include "hr_log.h"
 #include "hr_mqtt.h"
 #include "hr_reboot.h"
+#include "hr_capstore.h"
 #include "hr_session.h"
 #include "hr_telemetry.h"
 #include "hr_trend.h"
@@ -50,7 +51,6 @@ static SemaphoreHandle_t s_hist_lock;
 static hr_encring_t s_encring;
 /* Tracks whether the batch-elapsed counter is actually advancing, so an idle
  * dryer isn't reported as "running" using last batch's leftover elapsed. */
-static hr_phase_tracker_t s_tracker;
 /*
  * 30s temperature/pressure series for the graph. Guarded by s_hist_lock, the
  * same mutex as history, because it is written from the USB RX task and read by
@@ -265,9 +265,7 @@ static void on_inbound(const hr_frame_t *f, void *user)
     /* Decode STAT frames once, then share with both the web UI and MQTT. */
     hr_telemetry_t tel;
     if (hr_telemetry_from_stat(f, &tel)) {
-        hr_phase_tracker_update(&s_tracker, &tel, (unsigned long)now_ms());
         hr_http_set_telemetry(&tel);
-        hr_http_set_tracker(&s_tracker);
         hr_mqtt_publish_telemetry(&tel);
 
         /*
@@ -396,6 +394,36 @@ static void on_enc_frame(const char *frame, size_t len, void *user)
 #endif
 }
 
+/* Rewrite the graph file, `have` being the points in RAM. Not under the lock:
+ * flash work. */
+static void save_graph(size_t have)
+{
+    if (!hr_capture_trend_save(&s_trend, (uint32_t)s_last_batch_elapsed)) {
+        return;
+    }
+    xSemaphoreTake(s_hist_lock, portMAX_DELAY);
+    /* Unless a new run began meanwhile, which starts the count again. */
+    if (!s_trend_file_stale && hr_trend_count(&s_trend) >= have) {
+        s_trend_persisted = have;
+    }
+    xSemaphoreGive(s_hist_lock);
+}
+
+/* The graph is saved every few minutes; an update should not cost those. */
+static void save_graph_before_restart(void)
+{
+    if (!s_resume_done) {
+        return; /* what is on flash has not been read back yet */
+    }
+    xSemaphoreTake(s_hist_lock, portMAX_DELAY);
+    size_t have = hr_trend_count(&s_trend);
+    bool due = !s_trend_file_stale && have > s_trend_persisted;
+    xSemaphoreGive(s_hist_lock);
+    if (due) {
+        save_graph(have);
+    }
+}
+
 void app_main(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -412,7 +440,6 @@ void app_main(void)
 
     s_hist_lock = xSemaphoreCreateMutex();
     hr_history_init(&s_history);
-    hr_phase_tracker_init(&s_tracker);
     hr_trend_init(&s_trend);
 
     hr_session_init(&s_session, hr_usb_tx, NULL);
@@ -442,6 +469,7 @@ void app_main(void)
      * rather than as an out-of-memory condition anywhere in the log.
      */
     hr_capture_init();
+    hr_reboot_set_last_save(save_graph_before_restart);
     /* hr_batchstore_init() is NOT called here: the capture partition mounts on
      * a deferred task and is not available yet. The main loop initialises the
      * store once hr_capture_ready() reports the filesystem is up. */
@@ -500,8 +528,6 @@ void app_main(void)
             }
         }
         hr_session_tick(&s_session, t);
-        /* Let a stale run expire even if frames stop arriving entirely. */
-        hr_phase_tracker_tick(&s_tracker, t);
         /*
          * Close elapsed graph buckets even while frames are absent, so a gap
          * shows as a gap instead of compressing the time axis.
@@ -779,23 +805,19 @@ void app_main(void)
         if (s_resume_done) {
             xSemaphoreTake(s_hist_lock, portMAX_DELAY);
             size_t have = hr_trend_count(&s_trend);
-            bool due = (have > s_trend_persisted);
+            bool due = hr_graph_save_due(have, s_trend_persisted);
             xSemaphoreGive(s_hist_lock);
             /*
-             * One rewrite per new bucket - at most every 30s - and BACKED OFF
-             * on failure. Without the backoff a failing write retried every
+             * One rewrite every few minutes - see hr_capstore.h - and BACKED
+             * OFF on failure. Without the backoff a failing write retried every
              * loop tick (4/s), which hammered the filesystem and buried the
              * real error in noise.
              */
             if (due && t - s_trend_last_try >= 5000UL) {
                 s_trend_last_try = t;
-                if (hr_capture_trend_save(&s_trend,
-                                          (uint32_t)s_last_batch_elapsed)) {
-                    s_trend_persisted = have;
-                }
+                save_graph(have);
             }
         }
-        hr_http_set_tracker(&s_tracker);
 #if CONFIG_HR_BATCH_HISTORY
         /*
          * The file client's clock: retries, the link rule, and giving up on a

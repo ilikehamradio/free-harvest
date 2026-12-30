@@ -32,6 +32,7 @@ extern "C" {
 
 typedef struct {
     bool valid;          /* false if the frame was not a usable STAT */
+    int status;          /* panel status code, -1 if absent */
     int type;            /* STAT type discriminator (1,2,4,5,15,17,31,...) */
     long temperature_f;  /* field 5, degrees F */
     long pressure_raw;   /* field 6, as reported */
@@ -184,6 +185,11 @@ const char *hr_phase_label(hr_phase_t p);
 #define HR_FREEZE_WINDOW 6
 
 typedef struct {
+    long last_phase_elapsed;
+    hr_phase_t last_phase;
+    bool phase_clock_ok;
+    bool phase_needs_reset;
+    bool running_known;
     long last_elapsed;      /* last seen batch_elapsed_s */
     unsigned long last_change_ms; /* when it last increased */
     unsigned long last_seen_ms;   /* when we last had a frame */
@@ -231,7 +237,7 @@ void hr_phase_tracker_init(hr_phase_tracker_t *tr);
 void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
                              unsigned long now_ms);
 
-/* Advance time without a new frame (lets a run go stale). */
+/* Silence cannot establish idle; consumers check sample age separately. */
 void hr_phase_tracker_tick(hr_phase_tracker_t *tr, unsigned long now_ms);
 
 /*

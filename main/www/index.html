@@ -450,11 +450,11 @@
       <div class="stage" id="stage">Connecting…</div>
       <div class="sub" id="stagesub">Waiting for the freeze dryer</div>
 
-      <!-- freeze progress toward 100%, with an extrapolated ETA -->
+      <!-- machine-reported freeze-stage progress, not batch completion -->
       <div id="freezebar" style="display:none;margin-top:18px;text-align:left">
         <div style="display:flex;justify-content:space-between;font-size:13px;
                     color:var(--muted);margin-bottom:6px">
-          <span id="fzpct">0% frozen</span><span id="fzeta">estimating…</span>
+          <span id="fzpct">0% frozen</span><span id="fzeta">Completion time unknown</span>
         </div>
         <div style="height:10px;background:var(--surface2);border-radius:5px;overflow:hidden">
           <div id="fzfill" style="height:100%;width:0;background:var(--accent);
@@ -876,7 +876,7 @@
       <div class="pill">build <span id="dryer-fw">—</span></div>
       <button id="compat644170" class="ghost" style="margin-top:10px">6.0.644170 handshake: —</button>
       <div id="compatstatus" class="notice"></div>
-      <div class="hint">A dryer on build 6.0.644170 answers the identity query
+      <div class="hint">A dryer on build 644170 or later answers the identity query
         once and then sends no telemetry. Switching this on makes the adapter
         introduce itself the way the genuine one does — <code>UNIQUE lH</code>,
         and re-asking for the name, configuration and a status frame every
@@ -1167,35 +1167,25 @@ $$("[data-back]").forEach(b=>b.addEventListener("click",()=>show("v-set")));
 
 /* ---------- helpers ---------- */
 const esc=s=>String(s).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
-/*
- * Locally-ticking batch clock.
- *
- * The dryer only reports elapsed time when it sends a frame - every ~15s when
- * idle, and with gaps up to 76s mid-run - so a display driven straight from the
- * packet sits frozen and then jumps. Instead we anchor to the dryer's value
- * whenever a frame arrives and interpolate with the local monotonic clock in
- * between.
- *
- * The dryer remains the authority: every fresh reading re-anchors, so drift can
- * never accumulate. We only ever fill the silence between its updates.
+/* All timing comes from the latest STAT snapshot, not browser open time.
+ * The age grows even when polls fail; Date.now covers suspended browsers and
+ * performance.now keeps elapsed monotonic if the system clock moves back.
+ * Beyond the documented 76s gap the sample is stale, not proof of idle.
  */
-const clocks = {};   /* name -> {base, at, running} */
-
-function clockSync(name, seconds, running){
-  const c = clocks[name];
-  /* Re-anchor whenever the dryer's own counter moves, or run state flips. */
-  if(!c || c.base !== seconds || c.running !== running){
-    clocks[name] = {base: seconds|0, at: performance.now(), running: !!running};
-  }
+const TELEMETRY_MAX_AGE_MS = 90000;
+function sampleTiming(st, mono = performance.now(), wall = Date.now()){
+  const since = Math.max(0, mono - st.receivedMono, wall - st.receivedWall);
+  const age = Number.isFinite(st.tel_age_ms) && st.tel_age_ms >= 0
+    ? st.tel_age_ms + since : Infinity;
+  const fresh = !!st.have_tel && age <= TELEMETRY_MAX_AGE_MS &&
+    st.usb_mounted !== false && since <= 10000;
+  const elapsed = (value, ticking) => Number.isFinite(value) && value >= 0
+    ? value + (fresh && ticking ? Math.floor(age / 1000) : 0) : null;
+  const countdown = (value, ticking) => Number.isFinite(value) && value >= 0
+    ? Math.max(0, value - (fresh && ticking ? Math.floor(age / 1000) : 0)) : null;
+  return {age, fresh, elapsed, countdown};
 }
-
-function clockNow(name){
-  const c = clocks[name];
-  if(!c) return 0;
-  if(!c.running) return c.base;          /* frozen counter: do NOT invent time */
-  return c.base + Math.floor((performance.now() - c.at) / 1000);
-}
-
+function timerText(sec){ return sec === null ? "—" : hhmmss(sec); }
 
 function hhmmss(sec){
   sec=Math.max(0,parseInt(sec||0,10));
@@ -1622,7 +1612,7 @@ async function refreshLogbook(){
 function renderEstimate(e){
   const box = $("#lbestimate");
   if(!box) return;
-  if(!e || !e.total_s){ box.textContent = ""; return; }
+  if(!e || !e.samples || !e.total_s){ box.textContent = ""; return; }
 
   const basis = e.samples === 0
     ? "from one reference batch \u2014 this dryer has no completed runs yet"
@@ -1633,7 +1623,7 @@ function renderEstimate(e){
   box.innerHTML = "";
   const h = document.createElement("div");
   h.className = "meta";
-  h.textContent = "Next run, estimated: " + fmtDur2(e.total_s);
+  h.textContent = "Historical completed-batch duration: " + fmtDur2(e.total_s);
   const p = document.createElement("div");
   p.className = "meta";
   p.textContent = "freeze " + fmtDur2(e.freeze_s) +
@@ -2284,7 +2274,7 @@ function paintControls(st){
      */
     card.style.display="none"; return;
   }
-  if(st.link!=="up" || !st.have_tel){
+  if(st.link!=="up" || !sampleTiming(st).fresh){
     card.style.display="";
     box.innerHTML="";
     hint.textContent="Waiting for the dryer. Controls appear once the adapter "+
@@ -2383,95 +2373,87 @@ async function sendAction(act, screen, confirmed){
 }
 
 function paintDash(st){
+  const timing = sampleTiming(st);
   const linked = st.link === "up";
-  const have   = st.have_tel;
-  const phase  = linked && have ? st.phase : (linked ? 0 : -1);
-  /* Trust the device's phase, not raw elapsed: the dryer keeps the previous
-     batch's elapsed value when idle, so elapsed>0 does NOT mean running. */
-  const prep   = phase === 2;                 /* HR_PHASE_PREPARING */
-  const running= phase === 4;                 /* HR_PHASE_RUNNING   */
-  const frz    = phase === 7;                 /* HR_PHASE_FREEZING  */
-  const dry    = phase === 8 || phase === 9;  /* DRYING / FINAL_DRY */
-  const done   = phase === 10;                /* HR_PHASE_COMPLETE  */
-  const purge  = phase === 11;                /* HR_PHASE_PUMP_PURGE */
-  const eta    = (st.freeze_eta_s === undefined) ? -1 : st.freeze_eta_s;
-  const pct    = (st.phase_pct === undefined) ? st.freeze_pct : st.phase_pct;
-
-  /*
-   * Re-anchor the ticking clocks to the dryer's own counters. Only tick while a
-   * batch is genuinely under way: when idle the dryer RETAINS the last batch's
-   * elapsed value and stops advancing it, so ticking then would invent time and
-   * show a finished batch still running.
-   */
-  const inRun = running || frz || dry || done || prep || phase === 3;
-  clockSync("batch", st.elapsed_s || 0, inRun);
-  clockSync("phase", st.phase_s   || 0, inRun);
+  const have = !!st.have_tel;
+  const phase = have ? st.phase : 0;
+  const prep = phase === 2, running = phase === 4, frz = phase === 7;
+  const dry = phase === 8 || phase === 9, done = phase === 10, purge = phase === 11;
+  const pct = Number.isFinite(st.phase_pct) && st.phase_pct >= 0 && st.phase_pct <= 100 ? st.phase_pct : null;
+  const active = have && (running || frz || dry);
+  const batch = timing.elapsed(st.elapsed_s, active);
+  const stage = st.phase_clock_ok ? timing.elapsed(st.phase_s, frz || dry) : null;
+  const prepLeft = timing.countdown(st.prep_s, prep);
+  const purgeLeft = timing.countdown(st.purge_s, purge && st.purge_on);
+  const fresh = timing.fresh;
+  const pending = !fresh || !linked;
+  $("#dot").className = "dot" + (!pending ? " on" : "");
+  if(pending && st.wifi==="connected") $("#hdrsub").textContent = have ? "Waiting for fresh dryer status" : "Waiting for dryer";
 
   /* hero */
-  $("#stage").textContent = !linked ? "Dryer not connected"
-                                    : (st.phase_label || "Waiting…");
-  $("#stagesub").textContent = !linked
-    ? "Plug the adapter into the freeze dryer's USB port"
+  $("#stage").textContent = !have ? "Waiting for dryer"
+    : (!fresh || !linked ? "Last known: " : "") + (st.phase_label || "Unknown");
+  $("#stagesub").textContent = !fresh
+    ? "No fresh status — timers paused at last reported values"
+    : !linked ? "Waiting for dryer link — last reported stage"
     : prep    ? "Pre-cooling — load your trays now"
-    : frz     ? (fmtTU(st.temp_f) + " and falling · " + pct + "% frozen")
+    : frz     ? (fmtTU(st.temp_f) + " and falling · " + pct === null ? "Progress unknown" : pct + "% stage progress")
     : dry     ? (st.vacuum_ok ? (st.vacuum_um + " microns · " + fmtTU(st.temp_f))
                               : ("drying · " + fmtTU(st.temp_f)))
     : done    ? "Venting — open the drain valve on the dryer"
     /* The dryer's own five-minute countdown, or nothing yet if the pump has
        not been started from the panel. */
-    : purge   ? (st.purge_s > 0 ? "Clearing the pump · " + hhmmss(st.purge_s) + " left"
+    : purge   ? (st.purge_on && purgeLeft !== null ? "Clearing the pump · " + timerText(purgeLeft) + " left"
                                 : "Waiting for the pump to start")
-    : running ? "Running for " + hhmmss(st.elapsed_s)
+    : running ? "Running for " + timerText(batch)
     /* With control switched on the app can start a batch itself, so telling
        the reader to walk to the machine is simply wrong. */
-    : have    ? (st.control ? "Choose a batch below, or start one on the dryer"
+    : phase===1 ? (st.control ? "Choose a batch below, or start one on the dryer"
                             : "Press START on the dryer when you're ready")
-              : "Waiting for the first status frame";
+              : have ? "Waiting for machine confirmation" : "Waiting for the first status frame";
 
   const ring=$("#ring");
   if(prep){
-    ring.style.setProperty("--p", Math.min(100,Math.max(0,(900-st.prep_s)/900*100)).toFixed(0));
-    $("#ringval").textContent = hhmmss(st.prep_s);
-    $("#ringlab").textContent = "until load";
+    ring.style.setProperty("--p", Math.min(100,Math.max(0,(900-(prepLeft ?? 900))/900*100)).toFixed(0));
+    $("#ringval").textContent = timerText(prepLeft);
+    $("#ringlab").textContent = prepLeft === 0 ? "awaiting dryer" : "until load";
   } else if(frz){
     /* Phase progress is already a percentage - show it directly. */
     ring.style.setProperty("--p", Math.min(100,Math.max(0,pct)));
-    $("#ringval").textContent = pct + "%";
-    $("#ringlab").textContent = "frozen";
+    $("#ringval").textContent = pct === null ? "—" : pct + "%";
+    $("#ringlab").textContent = "stage progress";
   } else if(dry){
     /* Drying: show time in this phase; there's no reliable % for it yet. */
-    ring.style.setProperty("--p", 100);
-    $("#ringval").textContent = hhmmss(clockNow("phase"));
-    $("#ringlab").textContent = (phase===9) ? "final dry" : "drying";
+    ring.style.setProperty("--p", 0);
+    $("#ringval").textContent = timerText(stage);
+    $("#ringlab").textContent = stage === null ? "stage time unknown" : "stage elapsed";
   } else if(done){
     ring.style.setProperty("--p", 100);
     $("#ringval").textContent = "Done";
     $("#ringlab").textContent = "venting";
   } else if(purge){
     /* Fills as the dryer's 300-second purge runs down; "—" before it starts. */
-    const left = st.purge_s || 0;
-    ring.style.setProperty("--p", Math.min(100,Math.max(0,(300-left)/300*100)).toFixed(0));
-    $("#ringval").textContent = left > 0 ? hhmmss(left) : "—";
+    const left = purgeLeft;
+    ring.style.setProperty("--p", Math.min(100,Math.max(0,(st.purge_on && left !== null ? (300-left)/300*100 : 0))).toFixed(0));
+    $("#ringval").textContent = st.purge_on ? timerText(left) : "—";
     $("#ringlab").textContent = "pump purge";
   } else if(running){
-    ring.style.setProperty("--p", 100);
-    $("#ringval").textContent = hhmmss(clockNow("batch"));
+    ring.style.setProperty("--p", 0);
+    $("#ringval").textContent = timerText(batch);
     $("#ringlab").textContent = "elapsed";
   } else {
     ring.style.setProperty("--p", 0);
-    $("#ringval").textContent = linked ? (have? "Ready":"…") : "—";
-    $("#ringlab").textContent = linked ? "idle" : "no dryer";
+    $("#ringval").textContent = have ? (phase === 1 ? "Ready" : "—") : "…";
+    $("#ringlab").textContent = phase===1 ? "idle" : (st.phase_label || "unknown");
   }
 
   /* Freeze progress bar + ETA, shown only while freezing. */
   const fb = $("#freezebar");
-  if(frz){
+  if(frz && fresh){
     fb.style.display = "";
     $("#fzfill").style.width = Math.min(100,Math.max(0,pct)) + "%";
-    $("#fzpct").textContent = pct + "% frozen";
-    $("#fzeta").textContent = eta > 0
-      ? "about " + etaText(eta) + " to 100%"
-      : (eta === 0 ? "target reached" : "estimating…");
+    $("#fzpct").textContent = pct === null ? "Progress unknown" : pct + "% stage progress";
+    $("#fzeta").textContent = "Stage progress only · completion time unknown";
   } else {
     fb.style.display = "none";
   }
@@ -2488,12 +2470,13 @@ function paintDash(st){
       : '<span style="color:var(--muted);font-size:16px">no vacuum</span>';
     /* A batch is under way during freezing too, so show the live timer for
        any in-batch phase; only a genuinely idle dryer shows the stale value. */
-    const inBatch = running || frz || dry || done || prep || phase === 3;
-    $("#m-elapsed").textContent = inBatch ? hhmmss(clockNow("batch"))
+    const inBatch = active || done;
+    $("#m-elapsed").textContent = inBatch ? timerText(batch)
                                 : (st.elapsed_s>0 ? "— (last: "+hhmmss(st.elapsed_s)+")" : "—");
     $("#m-mode").textContent    = st.mode || "—";
     $("#lastseen").textContent  = "Frame type " + st.stat_type +
-      " · phase " + (st.phase_label||"?");
+      " · phase " + (st.phase_label||"?") +
+      (Number.isFinite(timing.age) ? " · sample " + Math.floor(timing.age/1000) + "s old" : " · sample age unknown");
   }
 
   /* phase artwork inside the ring + vacuum context panel */
@@ -2507,11 +2490,10 @@ function paintDash(st){
 
   /* phase card */
   const card=$("#phasecard");
-  if(!linked){
+  if(!linked || !fresh){
     card.style.display="";
-    $("#phasehead").textContent="Connect the dryer";
-    $("#phasebody").innerHTML="Plug the adapter's <b>USB</b> port into the "+
-      "freeze dryer. Status appears here automatically once it's talking.";
+    $("#phasehead").textContent="Waiting for fresh dryer status";
+    $("#phasebody").textContent="Check the dryer panel for current status. Guidance resumes with fresh telemetry.";
     $("#phaseopts").innerHTML=""; $("#phasenote").textContent="";
     return;
   }
@@ -2537,9 +2519,18 @@ function paintDash(st){
 }
 
 /* ---------- state polling ---------- */
+let stateBusy = false;
 async function refreshState(){
+  if(stateBusy) return;
+  stateBusy = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(()=>controller.abort(), 8000);
   try{
-    const st=await (await fetch("/api/state",{cache:"no-store"})).json();
+    const response=await fetch("/api/state",{cache:"no-store",signal:controller.signal});
+    if(!response.ok) throw new Error("state unavailable");
+    const st=await response.json();
+    st.receivedMono=performance.now();
+    st.receivedWall=Date.now();
     lastState=st;
     const linked = st.link==="up";
     $("#dot").className = "dot" + (linked? " on":"");
@@ -2651,7 +2642,7 @@ async function refreshState(){
     paintDash(st);
     paintControls(st);
     paintSetup(st);
-  }catch(e){}
+  }catch(e){} finally { clearTimeout(timeout); stateBusy = false; }
 }
 
 /* ---------- frames ---------- */
@@ -3858,7 +3849,10 @@ poller(refreshTrend, 15000);
 /* Repaint once a second so the batch/phase timers visibly advance between the
    dryer's frames. Cheap and local - it re-renders from the last state, and
    issues no request. */
-setInterval(()=>{ if(!otaBusy && lastState) paintDash(lastState); }, 1000);
+setInterval(()=>{ if(!otaBusy && lastState) {
+  paintDash(lastState);
+  if(!sampleTiming(lastState).fresh) paintControls(lastState);
+} }, 1000);
 setInterval(()=>{ if(logAuto) refreshLog(); },2000);
 </script>
 </body>

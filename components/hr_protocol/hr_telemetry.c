@@ -47,17 +47,19 @@ bool hr_telemetry_from_stat(const hr_frame_t *f, hr_telemetry_t *out)
         return false;
     }
     out->temperature_f = hr_frame_field_int(f, F_TEMP, 0);
-    out->pressure_raw = hr_frame_field_int(f, F_PRESSURE, 0);
-    out->batch_elapsed_s = hr_frame_field_int(f, F_ELAPSED, 0);
+    out->pressure_raw = hr_frame_field_int(f, F_PRESSURE, -1);
+    out->batch_elapsed_s = hr_frame_field_int(f, F_ELAPSED, -1);
+    if (out->batch_elapsed_s < 0) return false;
     /* [8] counts seconds since the CURRENT phase started (resets each phase). */
-    out->phase_elapsed_s = hr_frame_field_int(f, 7, 0);
+    out->phase_elapsed_s = hr_frame_field_int(f, 7, -1);
+    out->status = (int)hr_frame_field_int(f, 8, -1);
 
     /*
      * Pressure: 10000 is a "pump off / no reading" placeholder. Any other
      * value is a real vacuum measurement in microns (mTorr) - confirmed by a
      * capture showing it fall 1209 -> 440 during a pulldown.
      */
-    if (out->pressure_raw == HR_PRESSURE_PLACEHOLDER ||
+    if (out->pressure_raw <= 0 || out->pressure_raw == HR_PRESSURE_PLACEHOLDER ||
         out->pressure_raw > HR_PRESSURE_PLACEHOLDER) {
         /*
          * 10000 exactly = "pump off" placeholder. Anything ABOVE it is the
@@ -74,7 +76,7 @@ bool hr_telemetry_from_stat(const hr_frame_t *f, hr_telemetry_t *out)
     if (out->type == 17) {
         /* Prep countdown frame: mode at [9], seconds-remaining at [16]. */
         out->prep_active = true;
-        out->prep_remaining_s = hr_frame_field_int(f, 16, 0);
+        out->prep_remaining_s = hr_frame_field_int(f, 16, -1);
         copy_field(out->mode, sizeof(out->mode), f, 9);
     } else if (out->type == 4 || out->type == 5 || out->type == 6 ||
                out->type == 7 || out->type == 44) {
@@ -87,7 +89,8 @@ bool hr_telemetry_from_stat(const hr_frame_t *f, hr_telemetry_t *out)
          * during the vacuum pull it tracked pressure (94->99 as the vacuum
          * went 1209->441 microns). It resets when the phase changes.
          */
-        out->phase_pct = hr_frame_field_int(f, 11, 0);
+        out->phase_pct = hr_frame_field_int(f, 11, -1);
+        if (out->phase_pct < 0 || out->phase_pct > 100) out->phase_pct = -1;
         if (out->type == 4) {
             out->freeze_active = true;
             out->freeze_pct = out->phase_pct; /* compat alias */
@@ -107,7 +110,7 @@ bool hr_telemetry_from_stat(const hr_frame_t *f, hr_telemetry_t *out)
          */
         out->purge_active = true;
         out->purge_pump_on = (hr_frame_field_int(f, 9, 0) & 0x4) != 0;
-        out->purge_remaining_s = hr_frame_field_int(f, 10, 0);
+        out->purge_remaining_s = hr_frame_field_int(f, 10, -1);
         out->defrost_offer_s = hr_frame_field_int(f, 11, 0);
     } else if (out->type == 1) {
         /* Idle frame: mode at [11], version at [12]. */
@@ -150,14 +153,16 @@ void hr_phase_tracker_init(hr_phase_tracker_t *tr)
  */
 static void track_freeze(hr_phase_tracker_t *tr, const hr_telemetry_t *t)
 {
-    if (!t->freeze_active) {
+    if (!t->freeze_active || t->freeze_pct < 0) {
         return;
     }
     long pct = t->freeze_pct;
     long el = t->batch_elapsed_s;
 
-    if (tr->freeze_first_pct < 0 || pct < tr->freeze_last_pct) {
+    if (tr->freeze_first_pct < 0 || pct < tr->freeze_last_pct ||
+        el < tr->freeze_last_elapsed) {
         /* first sighting, or progress went backwards (new freeze) - restart */
+        tr->freeze_win_head = tr->freeze_win_count = 0;
         tr->freeze_first_pct = pct;
         tr->freeze_first_elapsed = el;
         tr->freeze_last_pct = pct;
@@ -229,6 +234,33 @@ void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
     }
     tr->last_seen_ms = now_ms;
 
+    /* Some firmware keeps a frozen phase counter (including across a stage
+     * transition). Only extrapolate when consecutive samples confirm it. */
+    hr_phase_t phase = hr_phase_of(t);
+    long de = t->batch_elapsed_s - tr->last_elapsed;
+    long dp = t->phase_elapsed_s - tr->last_phase_elapsed;
+    bool stage_changed = phase != tr->last_phase;
+    bool stage_active = phase == HR_PHASE_FREEZING || phase == HR_PHASE_DRYING ||
+                        phase == HR_PHASE_FINAL_DRY;
+    bool previous_active = tr->last_phase == HR_PHASE_FREEZING ||
+                           tr->last_phase == HR_PHASE_DRYING ||
+                           tr->last_phase == HR_PHASE_FINAL_DRY;
+    if (!stage_active || !tr->have || de < 0 || dp < 0) tr->phase_needs_reset = false;
+    else if (stage_changed && previous_active && tr->last_phase_elapsed > 0)
+        tr->phase_needs_reset = true;
+    if (stage_changed || !tr->have || de < 0 || dp < 0 ||
+        t->phase_elapsed_s < 0 || t->phase_elapsed_s > t->batch_elapsed_s) {
+        tr->phase_clock_ok = false;
+    } else if (de > 0) {
+        tr->phase_clock_ok = !tr->phase_needs_reset && dp == de;
+    }
+    if (!t->freeze_active) {
+        tr->freeze_first_pct = tr->freeze_last_pct = -1;
+        tr->freeze_win_head = tr->freeze_win_count = 0;
+    }
+    tr->last_phase = phase;
+    tr->last_phase_elapsed = t->phase_elapsed_s;
+
     /* Freeze-progress rate, for the ETA. Safe to call for any frame. */
     track_freeze(tr, t);
 
@@ -238,7 +270,9 @@ void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
      * running determination alone while preparing.
      */
     if (t->type == 17) {
-        tr->have = true;
+        tr->have = false;
+        tr->running_known = false;
+        tr->running = false;
         return;
     }
 
@@ -252,10 +286,11 @@ void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
      * compared against something current, but never call this a run - the
      * dashboard would otherwise announce a batch that has already ended.
      */
-    if (t->type == 8) {
+    if (t->type >= 7 && t->type <= 10) {
         tr->have = true;
         tr->last_elapsed = t->batch_elapsed_s;
         tr->last_change_ms = now_ms;
+        tr->running_known = true;
         tr->running = false;
         return;
     }
@@ -267,6 +302,7 @@ void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
         tr->last_elapsed = t->batch_elapsed_s;
         tr->last_change_ms = now_ms;
         tr->running = false;
+        tr->running_known = t->batch_elapsed_s == 0;
         return;
     }
 
@@ -274,26 +310,26 @@ void hr_phase_tracker_update(hr_phase_tracker_t *tr, const hr_telemetry_t *t,
         tr->last_elapsed = t->batch_elapsed_s;
         tr->last_change_ms = now_ms;
         tr->running = true;
+        tr->running_known = true;
     } else {
         if (t->batch_elapsed_s < tr->last_elapsed) {
             /* counter reset (new batch armed) - treat as a fresh baseline */
             tr->last_elapsed = t->batch_elapsed_s;
             tr->last_change_ms = now_ms;
+            tr->running = false;
+            tr->running_known = t->batch_elapsed_s == 0;
         }
         if (now_ms - tr->last_change_ms > HR_RUN_STALE_MS) {
             tr->running = false;
+            tr->running_known = true;
         }
     }
 }
 
 void hr_phase_tracker_tick(hr_phase_tracker_t *tr, unsigned long now_ms)
 {
-    if (tr == NULL || !tr->have) {
-        return;
-    }
-    if (tr->running && (now_ms - tr->last_change_ms) > HR_RUN_STALE_MS) {
-        tr->running = false;
-    }
+    (void)tr;
+    (void)now_ms;
 }
 
 hr_phase_t hr_phase_of_tracked(const hr_telemetry_t *t,
@@ -309,7 +345,8 @@ hr_phase_t hr_phase_of_tracked(const hr_telemetry_t *t,
     if (tr == NULL) {
         return hr_phase_of(t); /* legacy heuristic */
     }
-    return tr->running ? HR_PHASE_RUNNING : HR_PHASE_IDLE;
+    return !tr->running_known ? HR_PHASE_UNKNOWN :
+           tr->running ? HR_PHASE_RUNNING : HR_PHASE_IDLE;
 }
 
 /* ---- vacuum unit conversions ------------------------------------------- */
@@ -402,6 +439,9 @@ hr_phase_t hr_phase_of(const hr_telemetry_t *t)
     case 5:
         return HR_PHASE_DRYING;
     case 6:
+        /* Status 46 is still drying to completion, 47 is timed final dry. */
+        if (t->status == 46) return HR_PHASE_DRYING;
+        return HR_PHASE_FINAL_DRY;
     /*
      * 44 is the same screen as 6. The dryer sends exactly one type-44 frame,
      * in the type-6 layout, as "dry to completion" hands over to the timed
@@ -423,6 +463,7 @@ hr_phase_t hr_phase_of(const hr_telemetry_t *t)
     case 15:
         return HR_PHASE_DIAGNOSTICS;
     case 31:
+    case 43:
         return HR_PHASE_RECIPE;
     case 1:
         /* A batch is under way once the elapsed counter starts moving. Note
