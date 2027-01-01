@@ -1177,7 +1177,7 @@ function sampleTiming(st, mono = performance.now(), wall = Date.now()){
   const since = Math.max(0, mono - st.receivedMono, wall - st.receivedWall);
   const age = Number.isFinite(st.tel_age_ms) && st.tel_age_ms >= 0
     ? st.tel_age_ms + since : Infinity;
-  const fresh = !!st.have_tel && age <= TELEMETRY_MAX_AGE_MS &&
+  const fresh = !!st.have_tel && st.link === "up" && age <= TELEMETRY_MAX_AGE_MS &&
     st.usb_mounted !== false && since <= 10000;
   const elapsed = (value, ticking) => Number.isFinite(value) && value >= 0
     ? value + (fresh && ticking ? Math.floor(age / 1000) : 0) : null;
@@ -2423,10 +2423,12 @@ function paintDash(st){
     $("#ringval").textContent = pct === null ? "—" : pct + "%";
     $("#ringlab").textContent = "stage progress";
   } else if(dry){
-    /* Drying: show time in this phase; there's no reliable % for it yet. */
+    /* Prefer the verified phase clock; fall back to batch elapsed, never
+       call it stage time or infer a countdown from unverified fields. */
     ring.style.setProperty("--p", 0);
-    $("#ringval").textContent = timerText(stage);
-    $("#ringlab").textContent = stage === null ? "stage time unknown" : "stage elapsed";
+    const shown = stage ?? batch;
+    $("#ringval").textContent = timerText(shown);
+    $("#ringlab").textContent = stage !== null ? "stage elapsed" : batch !== null ? "batch elapsed" : "time unknown";
   } else if(done){
     ring.style.setProperty("--p", 100);
     $("#ringval").textContent = "Done";

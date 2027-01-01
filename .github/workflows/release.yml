@@ -21,6 +21,7 @@ jobs:
       - name: Test
         run: |
           bash test/run_tests.sh
+          node test/test_dashboard_timing.js
           bash test/flasher/run_tests.sh
       - name: Get the ESP-IDF image
         run: docker pull -q "$(. ./install.sh; echo "$IDF_IMAGE")"

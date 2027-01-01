@@ -21,7 +21,11 @@ snapshot, for up to 90 seconds of sample age (capture gaps up to 76s) and
 known, not proof of idle. Link timeout and command safety checks remain
 unchanged; a delayed link shows last known state rather than Ready.
 
-The stage clock is unknown until two samples verify it. Countdown zero
+The stage clock is unknown until two samples verify it. During drying and
+final dry, the ring falls back to the machine-reported batch elapsed clock
+(labeled batch elapsed) if the phase clock cannot be verified. If neither
+clock is available, it shows time unknown. Timers stop interpolating when
+the dryer link is down, even if the HTTP snapshot is recent. Countdown zero
 requires a machine-reported transition; the app never predicts one.
 Drying has no reliable overall progress or completion ETA. The dashboard
 shows historical completed batch durations only when actual history exists.
@@ -35,3 +39,13 @@ late, refreshing, reconnecting, entering timed final dry, adding dry time,
 and completion/defrost. Record frames from any firmware with phase counters
 that do not advance or reset. Real machine runs and firmware build/size
 validation are required before deploying.
+
+## Final-dry capture (6.3.667160)
+
+Two status-47/type-6 STAT samples 24 seconds apart reported batch elapsed
+81506 -> 81530, while phase elapsed remained 63583. Fields [16] and [17]
+both decreased from 85823 to 85799. This confirms a frozen phase counter
+and two countdown-like fields, but not their exact meaning. The older
+status-47/type-44 capture has [16]=0 and [17]=31370 alongside a transition
+notification with 7200. Do not decode either field as final-dry remaining
+time until correlated with the panel or a reliable complete-cycle capture.
